@@ -1,0 +1,24 @@
+{
+  "name": "context-handoff",
+  "displayName": "Context Handoff",
+  "version": "1.0.0",
+  "description": "Live context-window monitor UI (side pane & sidebar), soft/firm threshold alerts, zero-lag post-compaction verbatim recovery with auto-continue, and multi-hop chained handoffs for Google Antigravity.",
+  "logo": "assets/logo.svg",
+  "author": {
+    "name": "NateMateS"
+  },
+  "repository": "https://github.com/NateMateS/antigravity-context-handoff",
+  "license": "MIT",
+  "keywords": [
+    "antigravity",
+    "context",
+    "handoff",
+    "compaction",
+    "mcp-app",
+    "hooks"
+  ],
+  "suggestedPrompts": [
+    "Open the Context Handoff monitor to check my current context window and thresholds.",
+    "Prepare a validated 8-section handoff draft before we compact or chain into a new session."
+  ]
+}

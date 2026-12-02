@@ -1,0 +1,89 @@
+---
+name: handoff
+description: >-
+  Cleanly hand off a large Antigravity conversation — either preparing a same-tab
+  pre-compaction flush (`--for-compact`, automatically restored after `/compact`) or
+  chaining to a fresh conversation carrying lossless multi-hop lineage (verbatim user
+  messages, approved plan, active skills, task list, git state, files touched, recent
+  commands, uploaded images, background tasks, scheduled wakeups, subagent IDs, earlier
+  handoffs, and full transcript chain) plus a validated 8-section handoff. Use when the
+  user asks to "hand off", "/handoff", or prepare for `/compact`, or when the
+  PreInvocation/Stop context watcher hits the soft/firm threshold. NEVER invoke chained
+  mode from inside a subagent.
+---
+
+# Context Handoff — Same-Tab Pre-Compaction & Chained Fresh Session
+
+Use this skill to preserve 100% of your verbatim user instructions, decisions, verification evidence, and workspace state across either **same-tab `/compact`** or a **chained fresh conversation**.
+
+**Hard guard:** Never invoke chained mode from inside a subagent (subagents report back via `send_message` and must not spawn orphan top-level conversations).
+
+---
+
+## When to Hand Off (Stopping-Point Rules)
+
+* **At the soft threshold (`300k` by default, capped at `60%` of window):** Not urgent. Keep working on anything that uses what you already have loaded (the rest of a change you started, its build/tests, write-up of results). Hand off before work that needs fresh reading anyway (the next task or next part of a multi-part job).
+  * **NOT a stopping point:** right after reading, tracing, or designing something (act on what you learned first, otherwise the next context must re-read everything just to apply it).
+  * **NOT a stopping point:** pausing to ask the user a question about in-progress work, or waiting for a test/build run you started (the answer/result needs what you have loaded).
+* **At the firm threshold (`450k` by default, capped at `80%` of window):** Start nothing new, bring the current atomic step to a clean resumable state, and prepare the handoff now.
+
+---
+
+## Procedure
+
+### 1. Write the validated 8-section handoff draft
+Write `<Artifact Directory Path>/handoff-draft.md` containing **all 8 required markdown headings** (`chain_handoff.py` rejects drafts missing any heading). Focus only on what requires understanding — do *not* duplicate verbatim user messages, approved plans, task lists, git state, file paths, commands, images, or wakeups, which the script records deterministically:
+
+```markdown
+## 1. Goal
+What counts as done, standing user walls/preferences (wherever given, since older messages can drop out of the inline window), and what was approved or ruled out.
+
+## 2. Status
+Each task/workstream marked done / in progress / not started, and exact state of what is half-done.
+
+## 3. Decisions
+What was decided and why, including approaches tried and rejected, so the next context never re-litigates them.
+
+## 4. Outputs
+What each changed file now does differently, and any artifact, commit, PR, or URL produced.
+
+## 5. Verification
+What is proven (exact commands + observed outcomes) vs. unverified inferences.
+
+## 6. Open questions
+Anything unresolved, waiting on the user, or assumed without checking.
+
+## 7. Gotchas
+Subtle traps, invariants, or edge cases the next context would rediscover the hard way.
+
+## 8. Next step
+The exact immediate next action and which files/lines to read first (or "Wait for the user: <question>"). Answering the user's latest message comes first if not fully answered.
+```
+
+*(When continuing an earlier handoff, carry forward every still-valid decision, gotcha, and open question written out directly — never merely pointed to.)*
+
+### 2. Run `chain_handoff.py`
+
+Locate the plugin script relative to this skill (`../../scripts/chain_handoff.py`, i.e., `$HOME/.gemini/config/plugins/context-handoff/scripts/chain_handoff.py`):
+
+* **Mode A — Same-Tab Pre-Compaction Flush (always works offline, recommended default before `/compact`):**
+  ```powershell
+  python "$env:USERPROFILE\.gemini\config\plugins\context-handoff\scripts\chain_handoff.py" `
+    --handoff "<Artifact Directory Path>\handoff-draft.md" `
+    --for-compact
+  ```
+  This saves `handoff-latest.md`, `handoff-chain-seed.md`, a numbered archive `handoff-<N>.md`, and `handoff-lineage.json`. Then tell the user to either:
+  1. Run `/compact` right here (the plugin automatically restores the verbatim record + `handoff-latest.md` and auto-continues), or
+  2. Click **Chain to Fresh Conversation** in the **Context Handoff** side pane (`open_context_monitor`).
+
+* **Mode B — Chained Fresh Conversation (`CreateConversation`):**
+  ```powershell
+  python "$env:USERPROFILE\.gemini\config\plugins\context-handoff\scripts\chain_handoff.py" `
+    --handoff "<Artifact Directory Path>\handoff-draft.md" `
+    --title "<Short Title — Handoff>"
+  ```
+  * **On exit code `0`:** Reply concisely linking to the fresh session:
+    `Handed off to a fresh context: [<Title>](conversation://<new-conversation-id>) (archived at <archive-path>).`
+  * **On exit code `4` (terminal HTTP proxy blocked localhost `ConversationService` with HTTP 403):** Do **not** retry blindly. Everything is already saved to `handoff-latest.md`, `handoff-chain-seed.md`, and `handoff-<N>.md` — tell the user concisely and offer:
+    1. Click **Chain to Fresh Conversation** in the **Context Handoff** side pane (uses Antigravity's native MCP App API, bypassing the terminal proxy), or
+    2. Run `/compact` right here for automatic same-tab recovery.

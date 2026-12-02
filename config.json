@@ -1,0 +1,31 @@
+{
+  "softTokens": 300000,
+  "firmTokens": 450000,
+  "minGrowthAfterReset": 40000,
+  "softWindowRatio": 0.60,
+  "firmWindowRatio": 0.80,
+  "compactionDropRatio": 0.60,
+  "compactionMinBefore": 80000,
+  "skipSubagentsForNotices": true,
+  "recoverSubagentsAfterCompaction": true,
+  "autoContinueAfterCompaction": true,
+  "enforceFirmOnStop": true,
+  "maxUserMessagesChars": 12000,
+  "maxSingleMessageChars": 2000,
+  "maxSkillChars": 40000,
+  "maxPlanChars": 8000,
+  "maxCommands": 12,
+  "minPaceSteps": 10,
+  "paceWindow": 20,
+  "stateTtlDays": 30,
+  "defaultUnknownModelWindow": 200000,
+  "modelWindows": {
+    "gemini": 1000000,
+    "neon": 1000000,
+    "hydrogen": 1000000,
+    "1m": 1000000,
+    "claude": 200000,
+    "sonnet": 200000,
+    "opus": 200000
+  }
+}
