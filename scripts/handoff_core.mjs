@@ -1331,6 +1331,17 @@ export function readRecentTelemetry(limit = 25) {
   return out.slice(-limit).reverse();
 }
 
+function cleanPreviewText(raw) {
+  let s = String(raw || '');
+  // Strip pasted <context> wrappers, role prefixes, and @[path] mentions
+  s = s.replace(/<\/?context>/gi, ' ');
+  s = s.replace(/\b(?:USER|ASSISTANT)\s*:/g, ' ');
+  s = s.replace(/@\[[^\]]+\]/g, ' ');
+  s = s.replace(/`([^`]+)`/g, '$1');
+  s = s.replace(/\s+/g, ' ').trim();
+  return s.slice(0, 84);
+}
+
 function firstUserPreview(transcriptPath) {
   for (const line of readHeadLines(transcriptPath, 32_768)) {
     if (!line.trim()) continue;
@@ -1346,13 +1357,87 @@ function firstUserPreview(transcriptPath) {
       if (txt.includes('<!-- handoff-lineage:')) {
         for (const ln of txt.split(/\r?\n/)) {
           const t = ln.trim();
-          if (t && !t.startsWith('<!--')) return t.replace(/\s+/g, ' ').slice(0, 76);
+          if (t && !t.startsWith('<!--')) {
+            const cleaned = cleanPreviewText(t);
+            if (cleaned) return cleaned;
+          }
         }
       }
-      return txt.replace(/\s+/g, ' ').slice(0, 76);
+      const cleaned = cleanPreviewText(txt);
+      if (cleaned) return cleaned;
     }
   }
   return '';
+}
+
+const seriesCache = new Map();
+
+/**
+ * Downsampled session token trajectory (<= 72 points + compaction cliff steps),
+ * cached by (mtimeMs, size, ino) so 2.5s polls cost O(1).
+ */
+export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
+  if (!transcriptPath || !existsSync(transcriptPath)) {
+    return { points: [], checkpoints: [] };
+  }
+  let st;
+  try {
+    st = statSync(transcriptPath);
+  } catch {
+    return { points: [], checkpoints: [] };
+  }
+  const key = `${st.mtimeMs}:${st.size}:${st.ino}`;
+  const hit = seriesCache.get(transcriptPath);
+  if (hit && hit.key === key) return hit.value;
+
+  const rawPoints = [];
+  const checkpoints = [];
+  try {
+    for (const line of readFileSync(transcriptPath, 'utf-8').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let d;
+      try {
+        d = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      const step = typeof d.step_index === 'number' ? d.step_index : rawPoints.length;
+      if (d.type === 'CHECKPOINT') {
+        checkpoints.push(step);
+      } else if (d.type === 'PLANNER_RESPONSE') {
+        const inp = Number(d.input_tokens || 0);
+        const cache = Number(d.cache_read_tokens || 0);
+        const total = inp + cache;
+        if (total > 0) {
+          rawPoints.push({ step, total, cached: cache });
+        }
+      }
+    }
+  } catch {
+    return { points: [], checkpoints: [] };
+  }
+
+  let points = rawPoints;
+  if (rawPoints.length > maxPoints) {
+    // Preserve first, last, local extrema around compaction cliffs, and uniform stride
+    const keepIdx = new Set([0, rawPoints.length - 1]);
+    for (let i = 1; i < rawPoints.length; i++) {
+      if (rawPoints[i - 1].total >= 80_000 && rawPoints[i].total <= rawPoints[i - 1].total * 0.65) {
+        keepIdx.add(i - 1);
+        keepIdx.add(i);
+      }
+    }
+    const stride = (rawPoints.length - 1) / (maxPoints - 1);
+    for (let k = 0; k < maxPoints; k++) {
+      keepIdx.add(Math.round(k * stride));
+    }
+    points = [...keepIdx].sort((a, b) => a - b).map((i) => rawPoints[i]);
+  }
+
+  const value = { points, checkpoints };
+  seriesCache.set(transcriptPath, { key, value });
+  if (seriesCache.size > 32) seriesCache.delete(seriesCache.keys().next().value);
+  return value;
 }
 
 // Per-conversation mtime/size/ino cache so 2.5s sidecar polls do O(1) stat checks
@@ -1497,12 +1582,14 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
   }
   const hasLatest = existsSync(join(brainDir, 'handoff-latest.md'));
   const hasChainSeed = existsSync(join(brainDir, 'handoff-chain-seed.md'));
+  const trajectory = readTokenSeriesCached(tp, 72);
   return {
     ...base,
     handoffFiles,
     hasLatestHandoff: hasLatest,
     hasReadyChainSeed: hasChainSeed || hasLatest,
     uploadedImages: findUploadedImages(brainDir),
+    trajectory,
   };
 }
 

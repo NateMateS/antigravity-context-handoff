@@ -481,10 +481,11 @@ test('live Sidecar HTTP server with real sidecar_sdk (status, ETag, config, arti
     assert.equal((await fetch(`${base}/preload.js`)).status, 200);
     assert.equal((await fetch(`${base}/app.js`)).status, 200);
 
-    // Status + ETag caching
+    // Status + ETag caching + trajectory series + clean title
     const s1 = await (await fetch(`${base}/api/status?conversationId=${cid}`, { headers })).json();
     assert.equal(s1.active.conversationId, cid);
     assert.equal(s1.active.latestTokens, 152000);
+    assert.ok(Array.isArray(s1.active.trajectory?.points));
     assert.ok(s1.active.handoffFiles[0].uri.startsWith('file:///'));
     const s2 = await (await fetch(`${base}/api/status?conversationId=${cid}&etag=${s1.etag}`, { headers })).json();
     assert.equal(s2.unchanged, true);

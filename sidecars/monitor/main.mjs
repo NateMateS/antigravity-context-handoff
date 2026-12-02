@@ -4,6 +4,7 @@
  * Uses Antigravity's built-in `sidecar_sdk` (bundled with `agy-node`) and shares
  * the exact same `handoff_core.mjs` module as the lifecycle hooks.
  */
+import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -18,6 +19,54 @@ const ALLOWED_EXACT = new Set([
   'handoff-chain-seed.md',
   'handoff-draft.md',
 ]);
+
+// Non-blocking conversation title lookup via agentapi (same pattern as Antigravity's swarm_board)
+const titleCache = new Map(); // convId -> string | Promise
+function fetchTitleAsync(convId) {
+  const exe = process.env.ANTIGRAVITY_AGENTAPI_EXE;
+  if (!exe && !process.env.ANTIGRAVITY_LS_ADDRESS) return Promise.resolve('');
+  const file = exe || 'agentapi';
+  const args = [...(exe ? ['agentapi'] : []), 'get-conversation-metadata', convId];
+  return new Promise((res) => {
+    execFile(file, args, { encoding: 'utf-8', timeout: 4000 }, (err, stdout) => {
+      if (err) return res('');
+      try {
+        const md = JSON.parse(stdout || '{}');
+        const ev = md?.response?.conversationMetadata || md?.response?.conversation_metadata || md;
+        const meta = ev?.metadata || md?.metadata || md?.conversation || md;
+        const t = String(meta?.title || meta?.summary || meta?.name || '').trim();
+        res(t);
+      } catch {
+        res('');
+      }
+    });
+  });
+}
+
+function resolveRealTitle(convId, fallback) {
+  if (!convId) return fallback;
+  const cached = titleCache.get(convId);
+  if (typeof cached === 'string') return cached || fallback;
+  if (!cached) {
+    titleCache.set(
+      convId,
+      fetchTitleAsync(convId).then((t) => {
+        titleCache.set(convId, t || '');
+      }),
+    );
+  }
+  return fallback;
+}
+
+function enrichTitles(snapshot) {
+  if (snapshot.active) {
+    snapshot.active.title = resolveRealTitle(snapshot.active.conversationId, snapshot.active.title);
+  }
+  for (const s of snapshot.sessions || []) {
+    s.title = resolveRealTitle(s.conversationId, s.title);
+  }
+  return snapshot;
+}
 
 function safeArtifactPath(convId, fileName) {
   if (!convId || /[/\\]|\.\./.test(convId)) return null;
@@ -43,6 +92,7 @@ function computeEtag(snapshot) {
     active: act
       ? [
           act.conversationId,
+          act.title,
           act.latestTokens,
           act.latestCached,
           act.latestInput,
@@ -52,10 +102,11 @@ function computeEtag(snapshot) {
           act.lastStepIndex,
           act.softTokens,
           act.firmTokens,
+          act.trajectory?.points?.length || 0,
           (act.handoffFiles || []).map((f) => `${f.name}:${f.bytes}:${f.updatedAt}`),
         ]
       : null,
-    sessions: (snapshot.sessions || []).map((s) => `${s.conversationId}:${s.latestTokens}:${s.stage}`),
+    sessions: (snapshot.sessions || []).map((s) => `${s.conversationId}:${s.title}:${s.latestTokens}:${s.stage}`),
     events: (snapshot.recentEvents || []).slice(0, 12).map((e) => `${e.ts}:${e.event}`),
     config: snapshot.config,
   });
@@ -67,7 +118,7 @@ export function createMonitorHandlers() {
     getStatus(data = {}) {
       const convId = String(data.conversationId || '').trim() || null;
       const includeSubagents = data.includeSubagents === '1' || data.includeSubagents === true;
-      const snapshot = core.buildStatusSnapshot({ conversationId: convId, includeSubagents });
+      const snapshot = enrichTitles(core.buildStatusSnapshot({ conversationId: convId, includeSubagents }));
       const etag = computeEtag(snapshot);
       if (data.etag && String(data.etag) === etag) {
         return { unchanged: true, etag };
@@ -78,7 +129,7 @@ export function createMonitorHandlers() {
     saveConfig(data = {}) {
       core.saveUserConfig(data);
       const convId = String(data.conversationId || '').trim() || null;
-      const snapshot = core.buildStatusSnapshot({ conversationId: convId });
+      const snapshot = enrichTitles(core.buildStatusSnapshot({ conversationId: convId }));
       return { ...snapshot, etag: computeEtag(snapshot) };
     },
 
