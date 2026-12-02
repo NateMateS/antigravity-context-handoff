@@ -4,13 +4,9 @@ Installs or updates the Context Handoff plugin into Antigravity's user plugins f
 
 .PARAMETER TargetDir
 Destination plugin folder. Defaults to "$env:USERPROFILE\.gemini\config\plugins\context-handoff".
-
-.PARAMETER ForceConfig
-Overwrite an existing config.json instead of preserving your custom thresholds.
 #>
 param(
-    [string]$TargetDir = (Join-Path $env:USERPROFILE ".gemini\config\plugins\context-handoff"),
-    [switch]$ForceConfig
+    [string]$TargetDir = (Join-Path $env:USERPROFILE ".gemini\config\plugins\context-handoff")
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,28 +14,28 @@ $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
-foreach ($file in @("plugin.json", "hooks.json", "mcp_config.json")) {
+# Clean up any legacy v1 MCP/UI files if upgrading from v1.x
+foreach ($legacy in @("mcp_config.json", "ui")) {
+    $lp = Join-Path $TargetDir $legacy
+    if (Test-Path $lp) {
+        Remove-Item -Recurse -Force $lp
+    }
+}
+
+foreach ($file in @("plugin.json", "hooks.json", "config.json")) {
     Copy-Item -Force (Join-Path $RepoRoot $file) (Join-Path $TargetDir $file)
 }
 
-$targetCfg = Join-Path $TargetDir "config.json"
-if ($ForceConfig -or -not (Test-Path $targetCfg)) {
-    Copy-Item -Force (Join-Path $RepoRoot "config.json") $targetCfg
-} else {
-    Write-Host "Preserving existing $targetCfg (pass -ForceConfig to overwrite)."
-}
-
-foreach ($dir in @("scripts", "skills", "ui", "assets")) {
+foreach ($dir in @("scripts", "skills", "sidecars", "assets")) {
     $srcDir = Join-Path $RepoRoot $dir
     $dstDir = Join-Path $TargetDir $dir
     if (Test-Path $dstDir) {
         Remove-Item -Recurse -Force $dstDir
     }
     Copy-Item -Recurse -Force $srcDir $dstDir
-    Get-ChildItem -Path $dstDir -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 Write-Host ""
-Write-Host "Installed Context Handoff plugin to: $TargetDir"
-Write-Host "Antigravity discovers plugins automatically. If the MCP server was already running,"
-Write-Host "restart 'context-handoff_monitor' from Settings -> MCP Servers to pick up changes."
+Write-Host "Installed Context Handoff v2.0.0 to: $TargetDir"
+Write-Host "User threshold overrides live in Antigravity's PLUGIN_DATA/config.json and survive updates."
+Write-Host "Open the sidecar panel from the '+' side-pane menu or via [Context Handoff](sidecar://context-handoff/monitor/)."

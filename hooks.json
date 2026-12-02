@@ -3,21 +3,21 @@
     "PreInvocation": [
       {
         "type": "command",
-        "command": "python -X utf8 ./scripts/context_watcher.py",
+        "command": "agy-node ./scripts/context_watcher.mjs",
         "timeout": 10
       }
     ],
     "PostInvocation": [
       {
         "type": "command",
-        "command": "python -X utf8 ./scripts/post_invocation.py",
+        "command": "agy-node ./scripts/post_invocation.mjs",
         "timeout": 10
       }
     ],
     "Stop": [
       {
         "type": "command",
-        "command": "python -X utf8 ./scripts/stop_enforcer.py",
+        "command": "agy-node ./scripts/stop_enforcer.mjs",
         "timeout": 10
       }
     ]

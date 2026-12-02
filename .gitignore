@@ -1,8 +1,4 @@
-__pycache__/
-*.pyc
-*.pyo
 *.tmp.*
 data/
-ui-src/node_modules/
 .DS_Store
 Thumbs.db

@@ -1,0 +1,1654 @@
+/**
+ * Shared O(1) live-metric reader, full transcript/lineage parser, git collector,
+ * deterministic record formatter, compaction recovery builder, and mtime-cached
+ * session snapshot engine for antigravity-context-handoff.
+ *
+ * Pure Node.js ESM (stdlib only). Zero external dependencies.
+ */
+import { execFileSync } from 'node:child_process';
+import {
+  appendFileSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs';
+import { homedir } from 'node:os';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+
+export const PLUGIN_ROOT = resolve(process.env.PLUGIN_ROOT || join(__dirname, '..'));
+
+export function resolveAppDataDir() {
+  if (process.env.ANTIGRAVITY_APP_DATA_DIR) {
+    return resolve(process.env.ANTIGRAVITY_APP_DATA_DIR);
+  }
+  for (const envKey of ['PLUGIN_DATA', 'ANTIGRAVITY_EXECUTABLE_DATA_DIR']) {
+    const val = process.env[envKey];
+    if (!val) continue;
+    for (let d = resolve(val); d !== dirname(d); d = dirname(d)) {
+      const base = basename(d);
+      if (base === 'plugin_data' || base === 'sidecar_data') {
+        return dirname(d);
+      }
+    }
+  }
+  const geminiRoot = join(homedir(), '.gemini');
+  for (const candidate of ['antigravity', 'antigravity-ide', 'antigravity-cli']) {
+    const p = join(geminiRoot, candidate);
+    if (existsSync(join(p, 'brain'))) return p;
+  }
+  return join(geminiRoot, 'antigravity');
+}
+
+export function resolveDataDir() {
+  if (process.env.PLUGIN_DATA) {
+    return resolve(process.env.PLUGIN_DATA);
+  }
+  return join(resolveAppDataDir(), 'plugin_data', 'context-handoff');
+}
+
+export const DEFAULT_CONFIG = {
+  softTokens: 300_000,
+  firmTokens: 450_000,
+  minGrowthAfterReset: 40_000,
+  softWindowRatio: 0.60,
+  firmWindowRatio: 0.80,
+  compactionDropRatio: 0.60,
+  compactionMinBefore: 80_000,
+  skipSubagentsForNotices: true,
+  recoverSubagentsAfterCompaction: true,
+  autoContinueAfterCompaction: true,
+  enforceFirmOnStop: true,
+  maxUserMessagesChars: 12_000,
+  maxSingleMessageChars: 2_000,
+  maxSkillChars: 40_000,
+  maxPlanChars: 8_000,
+  maxCommands: 12,
+  minPaceSteps: 10,
+  paceWindow: 20,
+  stateTtlDays: 30,
+  defaultUnknownModelWindow: 200_000,
+  modelWindows: {
+    gemini: 1_000_000,
+    neon: 1_000_000,
+    hydrogen: 1_000_000,
+    '1m': 1_000_000,
+    claude: 200_000,
+    sonnet: 200_000,
+    opus: 200_000,
+  },
+};
+
+const USER_REQ_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/;
+const EXIT_CODE_RE = /Command exited with code\s+(-?\d+)/;
+const LINEAGE_MARKER_RE = /<!--\s*handoff-lineage:\s*(.+?)\s*-->/;
+const SUBAGENT_ID_RE = /"conversationId"\s*:\s*"([0-9a-f-]{16,})"/i;
+const TASK_ID_RE = /(?:TaskId|task[_\s]?id)\s*[:=]\s*["']?([a-zA-Z0-9._-]{4,})["']?/i;
+export const HANDOFF_ARCHIVE_RE = /^handoff-(\d+)\.md$/i;
+export const IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp']);
+const SIDECAR_PILL = '[Context Handoff](sidecar://context-handoff/monitor/)';
+
+export const REQUIRED_HANDOFF_SECTIONS = [
+  ['Goal', /^#{1,4}\s*(?:\d+\.?\s*)?goal\b/im],
+  ['Status', /^#{1,4}\s*(?:\d+\.?\s*)?status\b/im],
+  ['Decisions', /^#{1,4}\s*(?:\d+\.?\s*)?decisions?\b/im],
+  ['Outputs', /^#{1,4}\s*(?:\d+\.?\s*)?outputs?\b/im],
+  ['Verification', /^#{1,4}\s*(?:\d+\.?\s*)?verification\b/im],
+  ['Open questions', /^#{1,4}\s*(?:\d+\.?\s*)?open\s+questions?\b/im],
+  ['Gotchas', /^#{1,4}\s*(?:\d+\.?\s*)?gotchas?\b/im],
+  ['Next step', /^#{1,4}\s*(?:\d+\.?\s*)?next\s+steps?\b/im],
+];
+
+function readJsonSafe(filePath) {
+  try {
+    if (!existsSync(filePath)) return null;
+    const parsed = JSON.parse(readFileSync(filePath, 'utf-8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+export function ensureDataDir() {
+  const dir = resolveDataDir();
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/**
+ * Layered config: DEFAULT_CONFIG -> PLUGIN_ROOT/config.json -> PLUGIN_DATA/config.json.
+ * User edits persist in PLUGIN_DATA/config.json so plugin updates never clobber them.
+ */
+export function loadConfig() {
+  const cfg = {
+    ...DEFAULT_CONFIG,
+    modelWindows: { ...DEFAULT_CONFIG.modelWindows },
+  };
+  for (const p of [join(PLUGIN_ROOT, 'config.json'), join(resolveDataDir(), 'config.json')]) {
+    const loaded = readJsonSafe(p);
+    if (!loaded) continue;
+    const { modelWindows, ...rest } = loaded;
+    Object.assign(cfg, rest);
+    if (modelWindows && typeof modelWindows === 'object') {
+      cfg.modelWindows = { ...cfg.modelWindows, ...modelWindows };
+    }
+  }
+  return cfg;
+}
+
+export function saveUserConfig(updates) {
+  const cur = loadConfig();
+  const overrides = readJsonSafe(join(resolveDataDir(), 'config.json')) || {};
+  const next = { ...cur, ...overrides };
+
+  if (updates.softTokens !== undefined) {
+    next.softTokens = Math.max(40_000, Math.min(900_000, Math.round(Number(updates.softTokens))));
+  }
+  if (updates.firmTokens !== undefined) {
+    next.firmTokens = Math.max(next.softTokens + 30_000, Math.min(960_000, Math.round(Number(updates.firmTokens))));
+  }
+  if (updates.minGrowthAfterReset !== undefined) {
+    next.minGrowthAfterReset = Math.max(10_000, Math.min(200_000, Math.round(Number(updates.minGrowthAfterReset))));
+  }
+  for (const bkey of [
+    'autoContinueAfterCompaction',
+    'enforceFirmOnStop',
+    'skipSubagentsForNotices',
+    'recoverSubagentsAfterCompaction',
+  ]) {
+    if (updates[bkey] !== undefined) {
+      next[bkey] = Boolean(updates[bkey]);
+    }
+  }
+
+  const outObj = {
+    softTokens: next.softTokens,
+    firmTokens: next.firmTokens,
+    minGrowthAfterReset: next.minGrowthAfterReset,
+    autoContinueAfterCompaction: next.autoContinueAfterCompaction,
+    enforceFirmOnStop: next.enforceFirmOnStop,
+    skipSubagentsForNotices: next.skipSubagentsForNotices,
+    recoverSubagentsAfterCompaction: next.recoverSubagentsAfterCompaction,
+  };
+  const dir = ensureDataDir();
+  const target = join(dir, 'config.json');
+  const tmp = `${target}.tmp.${process.pid}.${Date.now()}`;
+  writeFileSync(tmp, JSON.stringify(outObj, null, 2) + '\n', 'utf-8');
+  renameSync(tmp, target);
+  return loadConfig();
+}
+
+export function statePathFor(convId) {
+  const safe = String(convId || 'default').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return join(ensureDataDir(), `state-${safe}.json`);
+}
+
+export function loadState(convId) {
+  const loaded = readJsonSafe(statePathFor(convId));
+  if (loaded) return loaded;
+  return {
+    lastTokens: 0,
+    startTokens: 0,
+    peakTokens: 0,
+    softNotified: false,
+    firmNotified: false,
+    stopEnforced: false,
+    compactions: 0,
+    isSubagent: null,
+    lastStepIndex: -1,
+    lastCheckpointStep: -1,
+    awaitingPostCompactTokens: false,
+    pendingUserBanner: '',
+  };
+}
+
+export function saveStateAtomic(convId, state) {
+  try {
+    const p = statePathFor(convId);
+    const tmp = `${p}.tmp.${process.pid}.${Date.now()}`;
+    writeFileSync(tmp, JSON.stringify(state, null, 2) + '\n', 'utf-8');
+    renameSync(tmp, p);
+  } catch {
+    // Fail open cleanly
+  }
+}
+
+export function pruneOldStates(ttlDays = 30) {
+  try {
+    const dir = ensureDataDir();
+    const cutoff = Date.now() - Math.max(1, ttlDays) * 86_400_000;
+    for (const name of readdirSync(dir)) {
+      if (!name.startsWith('state-') || !name.endsWith('.json')) continue;
+      const p = join(dir, name);
+      try {
+        if (statSync(p).mtimeMs < cutoff) unlinkSync(p);
+      } catch {
+        // ignore
+      }
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export function logTelemetry(event) {
+  try {
+    const dir = ensureDataDir();
+    const stats = join(dir, 'context-stats.jsonl');
+    if (existsSync(stats) && statSync(stats).size > 2_000_000) {
+      try {
+        renameSync(stats, join(dir, 'context-stats.prev.jsonl'));
+      } catch {
+        // ignore
+      }
+    }
+    const rec = { ts: new Date().toISOString(), ...event };
+    appendFileSync(stats, JSON.stringify(rec) + '\n', 'utf-8');
+  } catch {
+    // ignore
+  }
+}
+
+export function fmtK(n) {
+  const v = Number(n || 0);
+  return `${v.toLocaleString('en-US')} (${Math.floor(v / 1000)}k)`;
+}
+
+export function validateHandoffSections(text) {
+  const missing = [];
+  for (const [label, rx] of REQUIRED_HANDOFF_SECTIONS) {
+    if (!rx.test(text || '')) missing.push(label);
+  }
+  return missing;
+}
+
+export function inferModelWindow(modelName, cfg) {
+  const m = String(modelName || '').toLowerCase();
+  if (m.includes('1m')) return 1_000_000;
+  const mapping = cfg.modelWindows || DEFAULT_CONFIG.modelWindows;
+  for (const [key, val] of Object.entries(mapping)) {
+    if (m.includes(key.toLowerCase())) return Number(val);
+  }
+  return Number(cfg.defaultUnknownModelWindow || 200_000);
+}
+
+export function resolveThresholds(modelName, cfg) {
+  const win = inferModelWindow(modelName, cfg);
+  const soft = Math.min(Number(cfg.softTokens), Math.floor(win * Number(cfg.softWindowRatio)));
+  let firm = Math.min(Number(cfg.firmTokens), Math.floor(win * Number(cfg.firmWindowRatio)));
+  if (firm <= soft + 20_000) {
+    firm = Math.min(win - 20_000, soft + 50_000);
+  }
+  return { soft, firm, window: win };
+}
+
+function decodeArg(val) {
+  if (typeof val !== 'string') return val;
+  const s = val.trim();
+  if (
+    (s.startsWith('"') && s.endsWith('"')) ||
+    (s.startsWith('[') && s.endsWith(']')) ||
+    (s.startsWith('{') && s.endsWith('}'))
+  ) {
+    try {
+      return JSON.parse(s);
+    } catch {
+      return val;
+    }
+  }
+  if (s.startsWith('"') && s.length > 1) {
+    return s.slice(1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+  }
+  return val;
+}
+
+function extractUserText(raw) {
+  if (!raw) return '';
+  const m = USER_REQ_RE.exec(raw);
+  return (m ? m[1] : raw).trim();
+}
+
+function normPathKey(p) {
+  const norm = String(p || '').replace(/\\/g, '/');
+  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+}
+
+export function hasStateBlock(text) {
+  if (!text) return false;
+  const headerRe = /^(?:#{1,4}\s*|\*\*)?state(?:\*\*|\s*:)?\s*$/im;
+  if (!headerRe.test(text)) return false;
+  // Require at least one structured STATE sub-label so casual prose doesn't false-positive
+  return /(?:goal|status|settled|verified|next\b)/i.test(text);
+}
+
+function readHeadLines(filePath, maxBytes = 32_768) {
+  let fd;
+  try {
+    const st = statSync(filePath);
+    const len = Math.min(st.size, maxBytes);
+    const buf = Buffer.allocUnsafe(len);
+    fd = openSync(filePath, 'r');
+    readSync(fd, buf, 0, len, 0);
+    const lines = buf.toString('utf-8').split(/\r?\n/);
+    if (st.size > maxBytes && lines.length) lines.pop();
+    return lines;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+function readTailLines(filePath, maxBytes = 131_072) {
+  let fd;
+  try {
+    const st = statSync(filePath);
+    const start = Math.max(0, st.size - maxBytes);
+    const len = st.size - start;
+    const buf = Buffer.allocUnsafe(len);
+    fd = openSync(filePath, 'r');
+    readSync(fd, buf, 0, len, start);
+    const lines = buf.toString('utf-8').split(/\r?\n/);
+    return start > 0 && lines.length > 1 ? lines.slice(1) : lines;
+  } catch {
+    return [];
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+export function hasTailCheckpointBytes(transcriptPath, maxBytes = 65_536) {
+  let fd;
+  try {
+    const st = statSync(transcriptPath);
+    const start = Math.max(0, st.size - maxBytes);
+    const len = st.size - start;
+    const buf = Buffer.allocUnsafe(len);
+    fd = openSync(transcriptPath, 'r');
+    readSync(fd, buf, 0, len, start);
+    return buf.includes('"type":"CHECKPOINT"') || buf.includes('"type": "CHECKPOINT"');
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/**
+ * Only trust ANTIGRAVITY_SOURCE_METADATA when its conversationId matches the
+ * conversation being queried (prevents subagent env leaking onto other conv IDs).
+ */
+export function isSubagentFromEnv(conversationId = '') {
+  const raw = process.env.ANTIGRAVITY_SOURCE_METADATA;
+  if (!raw) return null;
+  try {
+    const d = JSON.parse(raw);
+    const cid = String(d.conversationId || '');
+    const root = String(d.rootConversationId || '');
+    if (!cid || !root) return null;
+    if (conversationId && cid !== conversationId) return null;
+    return cid !== root;
+  } catch {
+    return null;
+  }
+}
+
+export function isSubagentConversation(conversationId, transcriptPath = null) {
+  const envSub = isSubagentFromEnv(conversationId);
+  if (envSub !== null) return envSub;
+  if (transcriptPath && existsSync(transcriptPath)) {
+    let firstType = null;
+    let hasUserExplicit = false;
+    for (const line of readHeadLines(transcriptPath, 65_536)) {
+      if (!line.trim()) continue;
+      let d;
+      try {
+        d = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!firstType) firstType = `${d.type || ''}:${d.source || ''}`;
+      if (d.type === 'USER_INPUT' && d.source === 'USER_EXPLICIT') {
+        hasUserExplicit = true;
+        break;
+      }
+    }
+    if (hasUserExplicit) return false;
+    if (firstType === 'SYSTEM_MESSAGE:SYSTEM') return true;
+  }
+  return null;
+}
+
+function medianInt(nums) {
+  if (!nums.length) return 0;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : Math.floor((sorted[mid - 1] + sorted[mid]) / 2);
+}
+
+export function readLiveMetrics(transcriptPath, cfg = DEFAULT_CONFIG, { needBaseline = false } = {}) {
+  const out = {
+    latestTokens: 0,
+    latestInput: 0,
+    latestCached: 0,
+    latestOutput: 0,
+    latestStepIndex: -1,
+    model: '',
+    pacePerStep: 0,
+    baselineTokens: 0,
+    sawSoftNotice: false,
+    sawFirmNotice: false,
+    sawCompactMarker: false,
+    latestCheckpointStep: -1,
+    checkpointTokensBefore: 0,
+    lastReplyHasState: false,
+    lastReply: '',
+  };
+  if (!transcriptPath || !existsSync(transcriptPath)) return out;
+
+  const paceWindow = Math.max(2, Number(cfg.paceWindow || 20));
+  const minPaceSteps = Math.max(1, Number(cfg.minPaceSteps || 10));
+  const minBefore = Number(cfg.compactionMinBefore || 80_000);
+  const dropRatio = Number(cfg.compactionDropRatio || 0.60);
+
+  const tailSeries = [];
+  for (const line of readTailLines(transcriptPath, 131_072)) {
+    if (!line.trim()) continue;
+    let d;
+    try {
+      d = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    const etype = String(d.type || '');
+    const sidx = typeof d.step_index === 'number' ? d.step_index : -1;
+
+    if (etype === 'CHECKPOINT' || etype.toLowerCase().includes('compact')) {
+      out.sawCompactMarker = true;
+      // Reset earlier-cycle notice flags when a newer compaction appears in tail
+      out.sawSoftNotice = false;
+      out.sawFirmNotice = false;
+      if (sidx >= out.latestCheckpointStep) {
+        out.latestCheckpointStep = sidx;
+        const ckptTok = Number(d.input_tokens || 0) + Number(d.cache_read_tokens || 0);
+        if (ckptTok > 0) out.checkpointTokensBefore = ckptTok;
+      }
+    } else if (etype === 'SYSTEM_MESSAGE') {
+      const c = String(d.content || '');
+      if (c.includes('[CONTEXT NOTICE') && c.includes('SOFT THRESHOLD')) out.sawSoftNotice = true;
+      if (c.includes('[CONTEXT NOTICE') && c.includes('FIRM THRESHOLD')) out.sawFirmNotice = true;
+    } else if (etype === 'PLANNER_RESPONSE') {
+      const inp = Number(d.input_tokens || 0);
+      const cache = Number(d.cache_read_tokens || 0);
+      const outTok = Number(d.output_tokens || 0);
+      const tot = inp + cache;
+      if (d.model) out.model = String(d.model);
+      if (tot > 0) {
+        tailSeries.push({ total: tot, input: inp, cached: cache, output: outTok, step: sidx });
+        out.latestTokens = tot;
+        out.latestInput = inp;
+        out.latestCached = cache;
+        out.latestOutput = outTok;
+        out.latestStepIndex = sidx;
+      }
+      const vis = String(d.content || '').trim();
+      if (vis) {
+        out.lastReply = vis;
+        out.lastReplyHasState = hasStateBlock(vis);
+      }
+    }
+  }
+
+  const recent = tailSeries.slice(-paceWindow);
+  const deltas = [];
+  for (let i = 1; i < recent.length; i++) {
+    const diff = recent[i].total - recent[i - 1].total;
+    if (diff > 0 && diff < 80_000) deltas.push(diff);
+  }
+  if (deltas.length >= minPaceSteps) {
+    out.pacePerStep = medianInt(deltas);
+  }
+
+  if (needBaseline) {
+    if (out.latestCheckpointStep >= 0) {
+      const firstAfter = tailSeries.find((item) => item.step > out.latestCheckpointStep);
+      if (firstAfter) out.baselineTokens = firstAfter.total;
+    }
+    if (out.baselineTokens === 0) {
+      for (let i = 1; i < tailSeries.length; i++) {
+        const a = tailSeries[i - 1];
+        const b = tailSeries[i];
+        if (a.total >= minBefore && b.total <= Math.floor(a.total * dropRatio)) {
+          out.baselineTokens = b.total;
+        }
+      }
+    }
+    if (out.baselineTokens === 0) {
+      for (const line of readHeadLines(transcriptPath, 65_536)) {
+        if (!line.trim()) continue;
+        let d;
+        try {
+          d = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (d.type === 'PLANNER_RESPONSE') {
+          const t = Number(d.input_tokens || 0) + Number(d.cache_read_tokens || 0);
+          if (t > 0) {
+            out.baselineTokens = t;
+            break;
+          }
+        }
+      }
+    }
+    if (out.baselineTokens === 0 && tailSeries.length) {
+      out.baselineTokens = tailSeries[0].total;
+    }
+  }
+  return out;
+}
+
+function loadFullEntries(fullPath, neededSteps) {
+  const map = new Map();
+  if (!neededSteps.size || !existsSync(fullPath)) return map;
+  try {
+    const raw = readFileSync(fullPath, 'utf-8');
+    for (const line of raw.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let d;
+      try {
+        d = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (neededSteps.has(d.step_index)) {
+        map.set(d.step_index, d);
+        if (map.size === neededSteps.size) break;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
+function loadPriorLineage(firstUserText) {
+  const m = LINEAGE_MARKER_RE.exec(firstUserText || '');
+  if (!m) return null;
+  return readJsonSafe(m[1].trim());
+}
+
+function capTasks(items, limit = 30) {
+  if (items.length && items.every((t) => t.status === 'done' || t.status === 'skipped')) {
+    return [];
+  }
+  if (items.length <= limit) return items;
+  const trimmed = [...items];
+  while (trimmed.length > limit) {
+    const doneIdx = trimmed.findIndex((t) => t.status === 'done' || t.status === 'skipped');
+    trimmed.splice(doneIdx >= 0 ? doneIdx : 0, 1);
+  }
+  return trimmed;
+}
+
+export function parseTranscriptFull(transcriptPath, cfg = DEFAULT_CONFIG) {
+  const tp = resolve(transcriptPath);
+  const fullPath = join(dirname(tp), 'transcript_full.jsonl');
+  const fullResolved = existsSync(fullPath) ? fullPath : tp;
+  const maxCommands = Number(cfg.maxCommands || 12);
+  const paceWindow = Math.max(2, Number(cfg.paceWindow || 20));
+  const minPaceSteps = Math.max(1, Number(cfg.minPaceSteps || 10));
+
+  const result = {
+    transcriptPath: tp,
+    fullTranscriptPath: fullResolved,
+    transcriptChain: [fullResolved],
+    handoffNum: 0,
+    rootConversationId: '',
+    tokenSeries: [],
+    latestTokens: 0,
+    latestInput: 0,
+    latestCached: 0,
+    latestOutput: 0,
+    peakTokens: 0,
+    model: '',
+    pacePerStep: 0,
+    userMessages: [],
+    filesEdited: [],
+    filesRead: [],
+    skillsLoaded: [],
+    commands: [],
+    taskList: [],
+    approvedPlan: '',
+    approvedPlanPath: '',
+    wakeups: [],
+    backgroundTasks: [],
+    earlierHandoffs: [],
+    subagents: [],
+    lastReply: '',
+  };
+  if (!existsSync(tp)) return result;
+
+  const entries = [];
+  const truncatedSteps = new Set();
+  try {
+    for (const line of readFileSync(tp, 'utf-8').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let d;
+      try {
+        d = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      entries.push(d);
+      const tfields = Array.isArray(d.truncated_fields) ? d.truncated_fields : [];
+      if (typeof d.step_index !== 'number') continue;
+      if (d.type === 'USER_INPUT' && d.source === 'USER_EXPLICIT' && tfields.includes('content')) {
+        truncatedSteps.add(d.step_index);
+      } else if (d.type === 'PLANNER_RESPONSE' && tfields.includes('tool_calls')) {
+        truncatedSteps.add(d.step_index);
+      }
+    }
+  } catch {
+    return result;
+  }
+
+  const fullMap = loadFullEntries(fullPath, truncatedSteps);
+
+  const filesEdited = [];
+  const filesEditedKeys = new Set();
+  const filesRead = [];
+  const filesReadKeys = new Set();
+  const skillsLoaded = [];
+  const skillsKeys = new Set();
+  const commands = [];
+  const subagents = [];
+  const wakeups = [];
+  const backgroundTasks = [];
+  const killedTaskIds = new Set();
+
+  let pendingTools = [];
+  let firstUserSeen = false;
+
+  for (const d of entries) {
+    const etype = d.type;
+    const source = d.source;
+    const si = d.step_index;
+    const resolved = fullMap.get(si) || d;
+
+    if (etype === 'USER_INPUT' && source === 'USER_EXPLICIT') {
+      const txt = extractUserText(String(resolved.content || ''));
+      if (!txt) continue;
+      if (!firstUserSeen) {
+        firstUserSeen = true;
+        const lineage = loadPriorLineage(txt);
+        if (lineage) {
+          result.handoffNum = Number(lineage.handoffNum || 1);
+          result.rootConversationId = String(lineage.rootConversationId || '');
+          for (const prevTp of lineage.transcriptChain || []) {
+            if (prevTp && !result.transcriptChain.includes(prevTp)) {
+              result.transcriptChain.splice(result.transcriptChain.length - 1, 0, prevTp);
+            }
+          }
+          for (const prevM of lineage.userMessages || []) {
+            if (prevM && typeof prevM === 'object' && prevM.text) {
+              result.userMessages.push(prevM);
+            }
+          }
+          for (const prevSk of lineage.skillsLoaded || []) {
+            if (Array.isArray(prevSk) && prevSk.length === 2) {
+              const skName = String(prevSk[0]);
+              const skPath = String(prevSk[1]);
+              if (skName.toLowerCase() !== 'handoff' && !skillsKeys.has(skName.toLowerCase())) {
+                skillsKeys.add(skName.toLowerCase());
+                skillsLoaded.push([skName, skPath]);
+              }
+            }
+          }
+          if (typeof lineage.approvedPlan === 'string' && lineage.approvedPlan.trim()) {
+            result.approvedPlan = lineage.approvedPlan.trim();
+            result.approvedPlanPath = String(lineage.approvedPlanPath || '');
+          }
+          if (Array.isArray(lineage.taskList)) {
+            result.taskList = capTasks(
+              lineage.taskList
+                .filter((t) => t && typeof t === 'object' && t.title)
+                .map((t) => ({ status: String(t.status || ''), title: String(t.title || '') })),
+            );
+          }
+          for (const eh of lineage.earlierHandoffs || []) {
+            if (typeof eh === 'string' && eh && !result.earlierHandoffs.includes(eh)) {
+              result.earlierHandoffs.push(eh);
+            }
+          }
+          continue;
+        }
+      }
+      result.userMessages.push({ step: si, text: txt });
+    } else if (etype === 'PLANNER_RESPONSE') {
+      const inp = Number(d.input_tokens || 0);
+      const cache = Number(d.cache_read_tokens || 0);
+      const outTok = Number(d.output_tokens || 0);
+      const tot = inp + cache;
+      if (d.model) result.model = String(d.model);
+      if (tot > 0) {
+        result.tokenSeries.push({ step: si, total: tot, input: inp, cached: cache, output: outTok, model: result.model });
+        result.latestTokens = tot;
+        result.latestInput = inp;
+        result.latestCached = cache;
+        result.latestOutput = outTok;
+        if (tot > result.peakTokens) result.peakTokens = tot;
+      }
+      const vis = String(d.content || '').trim();
+      if (vis) result.lastReply = vis;
+
+      pendingTools = [];
+      for (const tc of resolved.tool_calls || []) {
+        const name = tc.name || '';
+        const args = tc.args || {};
+
+        if (name === 'edit_file' || name === 'write_file') {
+          const p = decodeArg(args.Path);
+          if (typeof p === 'string' && p) {
+            const k = normPathKey(p);
+            if (!filesEditedKeys.has(k)) {
+              filesEditedKeys.add(k);
+              filesEdited.push(p);
+            }
+            const meta = decodeArg(args.ArtifactMetadata);
+            const isPlan =
+              (meta && typeof meta === 'object' && Boolean(meta.RequestFeedback)) ||
+              basename(p).toLowerCase() === 'implementation_plan.md';
+            if (isPlan) {
+              result.approvedPlanPath = p;
+              const content = decodeArg(args.Content);
+              if (typeof content === 'string' && content.trim()) {
+                result.approvedPlan = content.trim();
+              }
+            }
+          }
+          pendingTools.push([name, -1]);
+        } else if (name === 'read_file') {
+          const p = decodeArg(args.Path);
+          if (typeof p === 'string' && p) {
+            const norm = p.replace(/\\/g, '/');
+            if (norm.toLowerCase().endsWith('/skill.md')) {
+              const skName = basename(dirname(p));
+              if (skName.toLowerCase() !== 'handoff' && !skillsKeys.has(skName.toLowerCase())) {
+                skillsKeys.add(skName.toLowerCase());
+                skillsLoaded.push([skName, p]);
+              }
+            } else {
+              const k = normPathKey(p);
+              if (!filesReadKeys.has(k)) {
+                filesReadKeys.add(k);
+                filesRead.push(p);
+              }
+            }
+          }
+          pendingTools.push([name, -1]);
+        } else if (name === 'update_steps') {
+          const steps = decodeArg(args.steps);
+          if (Array.isArray(steps)) {
+            const cleaned = steps
+              .filter((s) => s && typeof s === 'object' && s.title)
+              .map((s) => ({ status: String(s.status || ''), title: String(s.title || '') }));
+            result.taskList = capTasks(cleaned);
+          }
+          pendingTools.push([name, -1]);
+        } else if (name === 'run_command') {
+          const cmd = String(decodeArg(args.CommandLine) || '');
+          const summary = String(decodeArg(args.toolSummary) || '');
+          const isDaemon = Boolean(decodeArg(args.IsDaemon));
+          commands.push({
+            summary: summary.slice(0, 100),
+            command: cmd.replace(/\r?\n/g, ' ').slice(0, 180),
+            exitCode: null,
+          });
+          if (isDaemon) {
+            backgroundTasks.push({
+              id: '',
+              summary: summary.slice(0, 100) || 'background command',
+              command: cmd.replace(/\r?\n/g, ' ').slice(0, 180),
+            });
+            pendingTools.push(['run_command_daemon', backgroundTasks.length - 1]);
+          } else {
+            pendingTools.push(['run_command', commands.length - 1]);
+          }
+        } else if (name === 'schedule') {
+          const cron = String(decodeArg(args.CronExpression) || '');
+          const dur = decodeArg(args.DurationSeconds);
+          const prompt = String(decodeArg(args.Prompt) || '').replace(/\r?\n/g, ' ').slice(0, 240);
+          const isDaemon = Boolean(decodeArg(args.IsDaemon));
+          wakeups.push({
+            id: '',
+            kind: cron ? 'recurring' : 'once',
+            when: cron || `${dur}s`,
+            daemon: isDaemon,
+            prompt,
+          });
+          pendingTools.push(['schedule', wakeups.length - 1]);
+        } else if (name === 'manage_task') {
+          const action = String(decodeArg(args.Action) || '').toLowerCase();
+          const tid = String(decodeArg(args.TaskId) || '');
+          if (action === 'kill' && tid) killedTaskIds.add(tid);
+          pendingTools.push([name, -1]);
+        } else if (name === 'invoke_subagent') {
+          subagents.push({
+            role: String(decodeArg(args.Role) || ''),
+            type: String(decodeArg(args.TypeName) || ''),
+            id: '',
+          });
+          pendingTools.push(['invoke_subagent', subagents.length - 1]);
+        } else if (name === 'ask_question') {
+          pendingTools.push(['ask_question', -1]);
+        } else {
+          pendingTools.push([name, -1]);
+        }
+      }
+    } else if (etype === 'GENERIC' && pendingTools.length) {
+      const [toolName, idx] = pendingTools.shift();
+      const content = String(d.content || '');
+      if (toolName === 'run_command' && idx >= 0) {
+        const m = EXIT_CODE_RE.exec(content);
+        if (m) commands[idx].exitCode = Number(m[1]);
+      } else if (toolName === 'run_command_daemon' && idx >= 0) {
+        const m = TASK_ID_RE.exec(content);
+        if (m) backgroundTasks[idx].id = m[1];
+      } else if (toolName === 'schedule' && idx >= 0) {
+        const m = TASK_ID_RE.exec(content);
+        if (m) wakeups[idx].id = m[1];
+      } else if (toolName === 'invoke_subagent' && idx >= 0) {
+        const m = SUBAGENT_ID_RE.exec(content);
+        if (m) subagents[idx].id = m[1];
+      } else if (toolName === 'ask_question' && content.trim()) {
+        const ans = content.replace(/^(?:Created At|Completed At):[^\n]*\n?/gm, '').trim();
+        if (ans) result.userMessages.push({ step: si, text: `(answering ask_question) ${ans}` });
+      }
+    }
+  }
+
+  if (result.approvedPlanPath && existsSync(result.approvedPlanPath)) {
+    try {
+      const diskPlan = readFileSync(result.approvedPlanPath, 'utf-8').trim();
+      if (diskPlan) result.approvedPlan = diskPlan;
+    } catch {
+      // ignore
+    }
+  }
+
+  const recent = result.tokenSeries.slice(-paceWindow);
+  const deltas = [];
+  for (let i = 1; i < recent.length; i++) {
+    const diff = recent[i].total - recent[i - 1].total;
+    if (diff > 0 && diff < 80_000) deltas.push(diff);
+  }
+  if (deltas.length >= minPaceSteps) {
+    result.pacePerStep = medianInt(deltas);
+  }
+
+  result.filesEdited = filesEdited;
+  result.filesRead = filesRead;
+  result.skillsLoaded = skillsLoaded;
+  result.commands = commands.slice(-maxCommands);
+  result.subagents = subagents.slice(-8);
+  result.wakeups = wakeups.filter((w) => !(w.id && killedTaskIds.has(w.id))).slice(-8);
+  result.backgroundTasks = backgroundTasks.filter((b) => !(b.id && killedTaskIds.has(b.id))).slice(-8);
+  return result;
+}
+
+export function collectGitState(workspaceDir) {
+  if (!workspaceDir || !existsSync(workspaceDir)) return '';
+  try {
+    const st = execFileSync('git', ['status', '--short', '--branch'], {
+      cwd: workspaceDir,
+      encoding: 'utf-8',
+      timeout: 3000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    let lg = '';
+    try {
+      lg = execFileSync('git', ['log', '--oneline', '-5'], {
+        cwd: workspaceDir,
+        encoding: 'utf-8',
+        timeout: 3000,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+    } catch {
+      lg = '';
+    }
+    const statusLines = st.split(/\r?\n/).filter(Boolean).slice(0, 25).map((l) => l.slice(0, 200));
+    const logLines = lg.split(/\r?\n/).filter(Boolean).slice(0, 5).map((l) => l.slice(0, 200));
+    const parts = [];
+    if (statusLines.length) parts.push(statusLines.join('\n'));
+    if (logLines.length) parts.push(`Recent commits:\n${logLines.join('\n')}`);
+    return parts.join('\n').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function findSessionArtifacts(artifactDir) {
+  if (!artifactDir || !existsSync(artifactDir)) return [];
+  const found = [];
+  try {
+    for (const name of readdirSync(artifactDir).sort()) {
+      if (name.startsWith('.') || name.startsWith('handoff-')) continue;
+      const ext = extname(name).toLowerCase();
+      if (!['.md', '.txt', '.json'].includes(ext)) continue;
+      const p = join(artifactDir, name);
+      if (statSync(p).isFile()) found.push(p);
+    }
+  } catch {
+    // ignore
+  }
+  return found.slice(0, 12);
+}
+
+export function findUploadedImages(artifactDir, limit = 6) {
+  if (!artifactDir) return [];
+  const up = join(artifactDir, '.user_uploaded');
+  if (!existsSync(up)) return [];
+  try {
+    const entries = readdirSync(up)
+      .filter((n) => IMAGE_EXTS.has(extname(n).toLowerCase()))
+      .map((name) => {
+        const p = join(up, name);
+        const st = statSync(p);
+        return { name, path: p, bytes: st.size, mtimeMs: st.mtimeMs, isFile: st.isFile() };
+      })
+      .filter((e) => e.isFile)
+      .sort((a, b) => a.mtimeMs - b.mtimeMs);
+    return entries.slice(-limit).map(({ name, path, bytes }) => ({ name, path, bytes }));
+  } catch {
+    return [];
+  }
+}
+
+export function findEarlierHandoffs(artifactDir, priorList = [], limit = 6) {
+  const out = [];
+  const seen = new Set();
+  for (const p of priorList || []) {
+    const k = normPathKey(p);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(p);
+    }
+  }
+  if (artifactDir && existsSync(artifactDir)) {
+    try {
+      const numbered = [];
+      for (const name of readdirSync(artifactDir)) {
+        const m = HANDOFF_ARCHIVE_RE.exec(name);
+        if (!m) continue;
+        const p = join(artifactDir, name);
+        if (statSync(p).isFile()) numbered.push([Number(m[1]), p]);
+      }
+      numbered.sort((a, b) => a[0] - b[0]);
+      for (const [, p] of numbered) {
+        const k = normPathKey(p);
+        if (!seen.has(k)) {
+          seen.add(k);
+          out.push(p);
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return out.slice(-limit);
+}
+
+export function formatRecordedBlock(
+  parsed,
+  gitState,
+  artifactDir,
+  cfg = DEFAULT_CONFIG,
+  { saveArchive = true, includeSkillBodies = false } = {},
+) {
+  const msgs = parsed.userMessages || [];
+  let archivePath = '';
+  if (saveArchive && artifactDir && msgs.length) {
+    try {
+      mkdirSync(artifactDir, { recursive: true });
+      const mp = join(artifactDir, 'handoff-messages.md');
+      const lines = ['# Verbatim User Messages (Full Session Chain Archive)\n'];
+      msgs.forEach((m, i) => {
+        lines.push(`## Message ${i + 1} (step ${m.step})\n\n${m.text}\n`);
+      });
+      writeFileSync(mp, lines.join('\n'), 'utf-8');
+      archivePath = mp;
+    } catch {
+      // ignore
+    }
+  }
+
+  const maxTotal = Number(cfg.maxUserMessagesChars || 12_000);
+  const maxSingle = Number(cfg.maxSingleMessageChars || 2_000);
+  const formattedMsgs = [];
+  let omitted = 0;
+
+  if (msgs.length) {
+    const clip = (t) => (t.length <= maxSingle ? t : `${t.slice(0, maxSingle)} ...[truncated; full text in archive]`);
+    const firstTxt = clip(msgs[0].text);
+    let used = firstTxt.length;
+    const tail = [];
+    for (let idx = msgs.length - 1; idx >= 1; idx--) {
+      const c = clip(msgs[idx].text);
+      if (used + c.length > maxTotal) {
+        omitted = idx;
+        break;
+      }
+      tail.push([idx + 1, c]);
+      used += c.length;
+    }
+    tail.reverse();
+    formattedMsgs.push([1, firstTxt], ...tail);
+  }
+
+  const sections = [];
+  sections.push(
+    '### How to read this deterministic record\n' +
+      "- **The user's messages below are their exact words.** Where anything in a compaction summary or handoff disagrees with them, the user's words win; where two user messages disagree, the later one wins.\n" +
+      '- **Sections marked recorded were captured by code** directly from the session transcript and git — exact as of capture, not model memory.\n' +
+      "- **Any handoff or summary below is the previous context's best understanding, not ground truth.** Verify anything marked unverified before building on it; do not recap this wrapper to the user.",
+  );
+
+  if (parsed.skillsLoaded?.length) {
+    if (includeSkillBodies) {
+      const maxSkillChars = Number(cfg.maxSkillChars || 40_000);
+      const carried = [];
+      const overflow = [];
+      let used = 0;
+      for (const [name, spath] of parsed.skillsLoaded) {
+        let body = '';
+        try {
+          if (existsSync(spath)) body = readFileSync(spath, 'utf-8').trim();
+        } catch {
+          body = '';
+        }
+        if (body && used + body.length <= maxSkillChars) {
+          carried.push(`#### \`${name}\` (\`${spath}\`)\n${body}`);
+          used += body.length;
+        } else {
+          overflow.push(`- \`${name}\` (\`${spath}\`)`);
+        }
+      }
+      const parts = [];
+      if (carried.length) {
+        parts.push(
+          'Loaded earlier in this session and still in force (follow wherever the work calls for them):\n\n' +
+            carried.join('\n\n'),
+        );
+      }
+      if (overflow.length) {
+        parts.push('Additional loaded skills (re-read via `read_file` if needed):\n' + overflow.join('\n'));
+      }
+      if (parts.length) sections.push(`### Skills Still in Use (recorded)\n${parts.join('\n\n')}`);
+    } else {
+      const sk = parsed.skillsLoaded.map(([name, spath]) => `- \`${name}\` (\`${spath}\`)`).join('\n');
+      sections.push(`### Skills Loaded Earlier (recorded — re-read \`SKILL.md\` if still active)\n${sk}`);
+    }
+  }
+
+  if (formattedMsgs.length) {
+    let hdr = '### Verbatim User Messages, Oldest First (recorded)';
+    if (archivePath) hdr += `\nFull archive: \`${archivePath}\``;
+    if (omitted) {
+      hdr += ` *(first message + latest ${formattedMsgs.length - 1}; ${omitted} middle message(s) omitted here, full text in archive)*`;
+    }
+    const body = formattedMsgs
+      .map(([n, t]) => `${n}. ${t.replace(/\r?\n/g, '\n   ')}`)
+      .join('\n');
+    sections.push(`${hdr}\n${body}`);
+  }
+
+  if (parsed.approvedPlan) {
+    const maxPlan = Number(cfg.maxPlanChars || 8_000);
+    let planTxt = String(parsed.approvedPlan).trim();
+    if (planTxt.length > maxPlan) {
+      planTxt = `${planTxt.slice(0, maxPlan)}\n...[plan truncated; read full artifact on disk]`;
+    }
+    let pHdr = '### Latest Plan Artifact (recorded)';
+    if (parsed.approvedPlanPath) pHdr += `\nPath: \`${parsed.approvedPlanPath}\``;
+    sections.push(`${pHdr}\n${planTxt}`);
+  }
+
+  if (parsed.taskList?.length) {
+    const tl = parsed.taskList.slice(-30).map((t) => `- [${t.status}] ${t.title}`).join('\n');
+    sections.push(`### Active Task Checklist (\`update_steps\`, recorded)\n${tl}`);
+  }
+
+  if (gitState) {
+    sections.push(`### Git State (recorded)\n\`\`\`text\n${gitState}\n\`\`\``);
+  }
+
+  const edited = parsed.filesEdited || [];
+  const read = parsed.filesRead || [];
+  if (edited.length || read.length) {
+    const fl = [];
+    if (edited.length) {
+      const extra = edited.length > 25 ? ` *(+${edited.length - 25} earlier omitted)*` : '';
+      fl.push(`**Edited/Written (re-read before editing)${extra}:**\n${edited.slice(-25).map((p) => `- \`${p}\``).join('\n')}`);
+    }
+    if (read.length) {
+      const extra = read.length > 25 ? ` *(+${read.length - 25} earlier omitted)*` : '';
+      fl.push(`**Read${extra}:**\n${read.slice(-25).map((p) => `- \`${p}\``).join('\n')}`);
+    }
+    sections.push(`### Files Touched (recorded; paths only, shell edits not tracked)\n${fl.join('\n')}`);
+  }
+
+  if (parsed.commands?.length) {
+    const cmdLines = parsed.commands.map((c) => {
+      const tag = c.exitCode === 0 ? 'ok' : c.exitCode !== null ? `exit ${c.exitCode}` : 'run';
+      const label = c.summary || c.command;
+      return `- [${tag}] ${label}: \`${c.command}\``;
+    });
+    sections.push(`### Recent Shell Commands (recorded)\n${cmdLines.join('\n')}`);
+  }
+
+  const images = findUploadedImages(artifactDir);
+  if (images.length) {
+    const imLines = images.map((im) => `- \`${im.name}\` (${Math.floor(im.bytes / 1024)} KB) — \`${im.path}\``);
+    sections.push(`### Images Attached by User (recorded — inspect via \`read_file\` only when needed)\n${imLines.join('\n')}`);
+  }
+
+  if (parsed.backgroundTasks?.length) {
+    const bgLines = parsed.backgroundTasks.map((b) => {
+      const bid = b.id ? ` (id \`${b.id}\`)` : '';
+      return `- ${b.summary}${bid}: \`${b.command}\``;
+    });
+    sections.push(`### Background Processes Started Earlier (recorded)\n${bgLines.join('\n')}`);
+  }
+
+  if (parsed.wakeups?.length) {
+    const wkLines = parsed.wakeups.map((w) => {
+      const wid = w.id ? ` (id \`${w.id}\`)` : '';
+      return `- ${w.kind} \`${w.when}\`${wid}: ${w.prompt}`;
+    });
+    sections.push(`### Scheduled Wakeups (recorded)\n${wkLines.join('\n')}`);
+  }
+
+  if (parsed.subagents?.length) {
+    const saLines = parsed.subagents.map((s) => {
+      const sid = s.id ? ` (\`${s.id}\`)` : '';
+      return `- ${s.role || s.type} [${s.type}]${sid}`;
+    });
+    sections.push(`### Earlier Subagents (recorded — \`send_message\` with id continues one)\n${saLines.join('\n')}`);
+  }
+
+  const artifacts = findSessionArtifacts(artifactDir);
+  if (artifacts.length) {
+    sections.push(`### Session Artifacts on Disk (recorded)\n${artifacts.map((a) => `- \`${a}\``).join('\n')}`);
+  }
+
+  const earlier = findEarlierHandoffs(artifactDir, parsed.earlierHandoffs);
+  if (earlier.length) {
+    sections.push(`### Earlier Handoffs in This Session (recorded)\n${earlier.map((p) => `- \`${p}\``).join('\n')}`);
+  }
+
+  if (parsed.lastReply) {
+    let lr = parsed.lastReply;
+    if (lr.length > 1400) lr = `...[earlier lines truncated]\n${lr.slice(-1400)}`;
+    sections.push(`### What the User Last Read From You (recorded tail)\n${lr}`);
+  }
+
+  const chain = parsed.transcriptChain?.length ? parsed.transcriptChain : [parsed.fullTranscriptPath];
+  const searchHint = process.platform === 'win32'
+    ? 'Search these files with `rg`, `Select-String`, or a short Node script if an earlier detail is missing.'
+    : 'Search these files with `rg`, `grep`, or a short Node script if an earlier detail is missing.';
+  sections.push(
+    `### Full Transcript Chain (recorded)\n${chain.filter(Boolean).map((p) => `- \`${p}\``).join('\n')}\n(${searchHint})`,
+  );
+  return sections.join('\n\n');
+}
+
+export function readLatestHandoffArtifact(artifactDir) {
+  if (!artifactDir) return '';
+  const p = join(artifactDir, 'handoff-latest.md');
+  try {
+    if (existsSync(p)) return readFileSync(p, 'utf-8').trim();
+  } catch {
+    // ignore
+  }
+  return '';
+}
+
+export function buildCompactionRecovery({
+  convId,
+  transcriptPath,
+  artifactDir,
+  cwd,
+  model,
+  isSub,
+  state,
+  metrics,
+  cfg,
+  via,
+  checkpointTriggered,
+  autoContinue = false,
+  extraTelemetry = null,
+}) {
+  const cur = Number(metrics.latestTokens || 0);
+  const prev = Number(state.lastTokens || 0);
+  const latestStep = Number(metrics.latestStepIndex ?? -1);
+  const ckptStep = Number(metrics.latestCheckpointStep ?? -1);
+
+  state.compactions = Number(state.compactions || 0) + 1;
+  if (ckptStep >= 0) state.lastCheckpointStep = ckptStep;
+  const zeroLag = checkpointTriggered && latestStep <= ckptStep;
+  let beforeToks = checkpointTriggered ? Number(metrics.checkpointTokensBefore || 0) : prev;
+  if (beforeToks <= 0) beforeToks = prev || cur;
+  const afterToks = zeroLag ? 0 : cur;
+
+  if (zeroLag) {
+    state.awaitingPostCompactTokens = true;
+  } else {
+    state.startTokens = cur;
+    state.awaitingPostCompactTokens = false;
+  }
+  state.softNotified = false;
+  state.firmNotified = false;
+  state.stopEnforced = false;
+
+  logTelemetry({
+    event: autoContinue ? 'compaction_auto_continue' : 'compaction_detected',
+    via,
+    conversationId: convId,
+    model,
+    isSubagent: isSub,
+    beforeTokens: beforeToks,
+    afterTokens: afterToks,
+    compactionNum: state.compactions,
+    sawCompactMarker: Boolean(metrics.sawCompactMarker),
+    zeroLag,
+    checkpointStep: ckptStep,
+    ...(extraTelemetry || {}),
+  });
+
+  if (isSub && !cfg.recoverSubagentsAfterCompaction) {
+    return { injectedMsg: '', userBanner: '' };
+  }
+
+  const parsed = parseTranscriptFull(transcriptPath, cfg);
+  const gitState = collectGitState(cwd);
+  const recorded = formatRecordedBlock(parsed, gitState, artifactDir, cfg, { saveArchive: true, includeSkillBodies: false });
+  const preHandoff = readLatestHandoffArtifact(artifactDir);
+  const preBlock = preHandoff ? `\n\n---\n\n## Pre-Compaction Handoff (written before compaction)\n\n${preHandoff}` : '';
+
+  const deltaHdr = zeroLag
+    ? `compacted from ${fmtK(beforeToks)} tokens (CHECKPOINT step ${ckptStep})`
+    : `${fmtK(beforeToks)} -> ${fmtK(afterToks)} tokens`;
+  const deltaBanner = zeroLag
+    ? `\`${Math.floor(beforeToks / 1000)}k\` tokens compacted`
+    : `\`${Math.floor(beforeToks / 1000)}k -> ${Math.floor(afterToks / 1000)}k\` tokens`;
+
+  const directive = autoContinue
+    ? 'Antigravity just completed context compaction and this hook auto-continued the turn so you do not stall.\n' +
+      `- **Make compaction visible:** Open with one brief, crisp status line (e.g. \`Compacted (~${Math.floor(beforeToks / 1000)}k tokens -> fresh context) — resuming ...\` or \`Compacted (~${Math.floor(beforeToks / 1000)}k tokens -> fresh context) — ready.\`) so the user clearly sees compaction succeeded.\n` +
+      '- **If there is an active in-progress task / pending next step:** resume and execute it immediately without asking permission.\n' +
+      '- **If prior work was already finished and you were waiting on the user:** confirm compaction succeeded and summarize current status/options in 2-3 lines so the user never sees a blank response.\n' +
+      '- Re-read any active plan/STATE artifact listed below before editing; do not recap or expose this internal recovery wrapper.'
+    : 'Antigravity compacted earlier turns. The deterministic record below restores exact verbatim user instructions and workspace state. ' +
+      `Start your reply with a brief 1-line note confirming compaction occurred (Compaction #${state.compactions}, ${deltaHdr}) so the user has clear visibility, ` +
+      're-read any active plan/STATE artifact listed below before continuing, and do not recap this internal recovery wrapper.';
+
+  const injectedMsg =
+    `[CONTEXT RECOVERY${autoContinue ? ' + AUTO-CONTINUE' : ''} — Compaction #${state.compactions} detected: ${deltaHdr}]\n\n` +
+    `${directive}\n\n${recorded}${preBlock}`;
+
+  const userBanner =
+    `**Context Compacted (#${state.compactions}):** ${deltaBanner} — deterministic verbatim record` +
+    `${preHandoff ? ' + pre-compaction handoff' : ''} restored.${autoContinue ? ' Continuing automatically...' : ''} · ${SIDECAR_PILL}`;
+
+  return { injectedMsg, userBanner };
+}
+
+export function readRecentTelemetry(limit = 25) {
+  const stats = join(ensureDataDir(), 'context-stats.jsonl');
+  if (!existsSync(stats)) return [];
+  const out = [];
+  for (const line of readTailLines(stats, 65_536)) {
+    if (!line.trim()) continue;
+    try {
+      const d = JSON.parse(line);
+      if (d && typeof d === 'object') out.push(d);
+    } catch {
+      // ignore
+    }
+  }
+  return out.slice(-limit).reverse();
+}
+
+function firstUserPreview(transcriptPath) {
+  for (const line of readHeadLines(transcriptPath, 32_768)) {
+    if (!line.trim()) continue;
+    let d;
+    try {
+      d = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (d.type === 'USER_INPUT' && d.source === 'USER_EXPLICIT') {
+      const txt = extractUserText(String(d.content || ''));
+      if (!txt) continue;
+      if (txt.includes('<!-- handoff-lineage:')) {
+        for (const ln of txt.split(/\r?\n/)) {
+          const t = ln.trim();
+          if (t && !t.startsWith('<!--')) return t.replace(/\s+/g, ' ').slice(0, 76);
+        }
+      }
+      return txt.replace(/\s+/g, ' ').slice(0, 76);
+    }
+  }
+  return '';
+}
+
+// Per-conversation mtime/size/ino cache so 2.5s sidecar polls do O(1) stat checks
+const summaryCache = new Map();
+
+function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = false) {
+  const tp = join(brainDir, '.system_generated', 'logs', 'transcript.jsonl');
+  if (!existsSync(tp)) return null;
+  let tpStat;
+  try {
+    tpStat = statSync(tp);
+  } catch {
+    return null;
+  }
+
+  const sp = statePathFor(convId);
+  let spKey = 'none';
+  try {
+    if (existsSync(sp)) {
+      const ss = statSync(sp);
+      spKey = `${ss.mtimeMs}:${ss.size}`;
+    }
+  } catch {
+    // ignore
+  }
+  const cfgKey = `${cfg.softTokens}:${cfg.firmTokens}:${cfg.minGrowthAfterReset}:${cfg.softWindowRatio}:${cfg.firmWindowRatio}`;
+  const cacheKey = `${tpStat.mtimeMs}:${tpStat.size}:${tpStat.ino}|${spKey}|${cfgKey}`;
+
+  let base = null;
+  const hit = summaryCache.get(convId);
+  if (hit && hit.key === cacheKey) {
+    base = hit.value;
+  } else {
+    const state = loadState(convId);
+    let isSub = state.isSubagent;
+    if (isSub === null || isSub === undefined) {
+      isSub = isSubagentConversation(convId, tp);
+    }
+    const metrics = readLiveMetrics(tp, cfg, { needBaseline: Number(state.startTokens || 0) === 0 });
+    const cur = Number(metrics.latestTokens || 0);
+    const model = String(metrics.model || 'unknown');
+    const { soft, firm, window: win } = resolveThresholds(model, cfg);
+    const cached = Number(metrics.latestCached || 0);
+    const inp = Number(metrics.latestInput || 0);
+    const outTok = Number(metrics.latestOutput || 0);
+    const cachePct = cur > 0 ? Math.round((cached / cur) * 1000) / 10 : 0;
+    const pace = Number(metrics.pacePerStep || 0);
+    const startToks = Number(state.startTokens || 0) || Number(metrics.baselineTokens || 0) || cur;
+    const peakToks = Math.max(Number(state.peakTokens || 0), cur);
+    let compactions = Number(state.compactions || 0);
+    if (compactions === 0 && Number(metrics.latestCheckpointStep ?? -1) >= 0) compactions = 1;
+
+    const roomSoft = Math.max(0, soft - cur);
+    const roomFirm = Math.max(0, firm - cur);
+    const stepsToSoft = pace > 0 && roomSoft > 0 ? Math.max(1, Math.floor(roomSoft / pace)) : 0;
+    const stepsToFirm = pace > 0 && roomFirm > 0 ? Math.max(1, Math.floor(roomFirm / pace)) : 0;
+
+    let stage = 'healthy';
+    if (cur >= firm) stage = 'firm';
+    else if (cur >= soft) stage = 'soft';
+    else if (compactions > 0 && cur < Math.max(Math.floor(soft / 2), 120_000)) stage = 'compacted';
+
+    base = {
+      conversationId: convId,
+      shortId: convId.slice(0, 8),
+      title: firstUserPreview(tp) || `Session ${convId.slice(0, 8)}`,
+      isSubagent: Boolean(isSub),
+      model,
+      latestTokens: cur,
+      latestInput: inp,
+      latestCached: cached,
+      latestOutput: outTok,
+      cacheHitPct: cachePct,
+      window: win,
+      windowPct: win > 0 ? Math.round((cur / win) * 1000) / 10 : 0,
+      softTokens: soft,
+      firmTokens: firm,
+      startTokens: startToks,
+      peakTokens: peakToks,
+      pacePerStep: pace,
+      roomToSoft: roomSoft,
+      roomToFirm: roomFirm,
+      stepsToSoft,
+      stepsToFirm,
+      stage,
+      compactions,
+      softNotified: Boolean(state.softNotified),
+      firmNotified: Boolean(state.firmNotified),
+      stopEnforced: Boolean(state.stopEnforced),
+      lastStepIndex: Number(metrics.latestStepIndex ?? -1),
+      latestCheckpointStep: Number(metrics.latestCheckpointStep ?? -1),
+      updatedAt: new Date(tpStat.mtimeMs).toISOString(),
+      updatedEpoch: tpStat.mtimeMs,
+      artifactDir: brainDir,
+      transcriptPath: tp,
+    };
+    summaryCache.set(convId, { key: cacheKey, value: base });
+    if (summaryCache.size > 256) {
+      summaryCache.delete(summaryCache.keys().next().value);
+    }
+  }
+
+  if (!includeArtifacts) return base;
+
+  const handoffFiles = [];
+  for (const fname of ['handoff-latest.md', 'handoff-chain-seed.md', 'handoff-messages.md']) {
+    const fp = join(brainDir, fname);
+    try {
+      if (existsSync(fp)) {
+        const st = statSync(fp);
+        if (st.isFile()) {
+          handoffFiles.push({
+            name: fname,
+            path: fp,
+            uri: pathToFileURL(fp).href,
+            bytes: st.size,
+            updatedAt: new Date(st.mtimeMs).toISOString(),
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  for (const eh of findEarlierHandoffs(brainDir)) {
+    try {
+      if (existsSync(eh)) {
+        const st = statSync(eh);
+        if (st.isFile()) {
+          handoffFiles.push({
+            name: basename(eh),
+            path: eh,
+            uri: pathToFileURL(eh).href,
+            bytes: st.size,
+            updatedAt: new Date(st.mtimeMs).toISOString(),
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  const hasLatest = existsSync(join(brainDir, 'handoff-latest.md'));
+  const hasChainSeed = existsSync(join(brainDir, 'handoff-chain-seed.md'));
+  return {
+    ...base,
+    handoffFiles,
+    hasLatestHandoff: hasLatest,
+    hasReadyChainSeed: hasChainSeed || hasLatest,
+    uploadedImages: findUploadedImages(brainDir),
+  };
+}
+
+export function buildStatusSnapshot({ conversationId = null, includeSubagents = false, maxSessions = 15 } = {}) {
+  const cfg = loadConfig();
+  const brainRoot = join(resolveAppDataDir(), 'brain');
+  const candidates = [];
+  if (existsSync(brainRoot)) {
+    for (const cid of readdirSync(brainRoot)) {
+      const bdir = join(brainRoot, cid);
+      const tp = join(bdir, '.system_generated', 'logs', 'transcript.jsonl');
+      try {
+        if (existsSync(tp)) {
+          candidates.push([statSync(tp).mtimeMs, cid, bdir]);
+        }
+      } catch {
+        // ignore
+      }
+    }
+  }
+  candidates.sort((a, b) => b[0] - a[0]);
+
+  const sessions = [];
+  for (const [, cid, bdir] of candidates.slice(0, maxSessions * 3)) {
+    const s = summarizeConversationCached(cid, bdir, cfg, false);
+    if (!s) continue;
+    if (s.isSubagent && !includeSubagents && cid !== conversationId) continue;
+    if (s.latestTokens <= 0 && cid !== conversationId) continue;
+    sessions.push(s);
+    if (sessions.length >= maxSessions) break;
+  }
+
+  const activeId = conversationId || (sessions[0]?.conversationId || '');
+  let active = null;
+  if (activeId) {
+    const bdir = join(brainRoot, activeId);
+    if (existsSync(bdir)) {
+      active = summarizeConversationCached(activeId, bdir, cfg, true);
+    }
+  }
+
+  return {
+    generatedAt: new Date().toISOString(),
+    active,
+    sessions,
+    recentEvents: readRecentTelemetry(25),
+    config: {
+      softTokens: Number(cfg.softTokens),
+      firmTokens: Number(cfg.firmTokens),
+      minGrowthAfterReset: Number(cfg.minGrowthAfterReset),
+      softWindowRatio: Number(cfg.softWindowRatio),
+      firmWindowRatio: Number(cfg.firmWindowRatio),
+      autoContinueAfterCompaction: Boolean(cfg.autoContinueAfterCompaction),
+      enforceFirmOnStop: Boolean(cfg.enforceFirmOnStop),
+      skipSubagentsForNotices: Boolean(cfg.skipSubagentsForNotices),
+      recoverSubagentsAfterCompaction: Boolean(cfg.recoverSubagentsAfterCompaction),
+    },
+  };
+}
+
+export function buildFreshChainSeed(convId, { cwd = '' } = {}) {
+  if (!convId || /[/\\]|\.\./.test(convId)) {
+    throw new Error('Invalid conversationId.');
+  }
+  const brainDir = join(resolveAppDataDir(), 'brain', convId);
+  const tp = join(brainDir, '.system_generated', 'logs', 'transcript.jsonl');
+  if (!existsSync(tp)) {
+    throw new Error('Transcript not found for conversation.');
+  }
+  if (isSubagentConversation(convId, tp) === true) {
+    throw new Error('Refusing to chain handoff from inside a subagent conversation.');
+  }
+
+  const chainSeedFile = join(brainDir, 'handoff-chain-seed.md');
+  const latestFile = join(brainDir, 'handoff-latest.md');
+  const tpMtime = statSync(tp).mtimeMs;
+  const latestExists = existsSync(latestFile);
+  const latestMtime = latestExists ? statSync(latestFile).mtimeMs : 0;
+
+  // Only reuse handoff-chain-seed.md when strictly fresher than both transcript and handoff-latest.md
+  if (existsSync(chainSeedFile)) {
+    const seedMtime = statSync(chainSeedFile).mtimeMs;
+    if (seedMtime >= tpMtime && seedMtime >= latestMtime) {
+      const seedTxt = readFileSync(chainSeedFile, 'utf-8').trim();
+      if (seedTxt) {
+        return { hasModelHandoff: latestExists, chars: seedTxt.length, seed: seedTxt, reused: true };
+      }
+    }
+  }
+
+  const cfg = loadConfig();
+  const parsed = parseTranscriptFull(tp, cfg);
+  const gitState = cwd ? collectGitState(cwd) : '';
+  const recorded = formatRecordedBlock(parsed, gitState, brainDir, cfg, { saveArchive: true, includeSkillBodies: true });
+  const priorNum = Number(parsed.handoffNum || 0);
+  const handoffNum = priorNum + 1;
+  const rootConv = parsed.rootConversationId || convId;
+  const lineagePath = join(brainDir, 'handoff-lineage.json');
+  const earlierHandoffs = findEarlierHandoffs(brainDir, parsed.earlierHandoffs);
+
+  const lineageData = {
+    handoffNum,
+    rootConversationId: rootConv,
+    sourceConversationId: convId,
+    transcriptChain: parsed.transcriptChain.length ? parsed.transcriptChain : [parsed.fullTranscriptPath],
+    userMessages: parsed.userMessages,
+    skillsLoaded: parsed.skillsLoaded,
+    approvedPlan: parsed.approvedPlan || '',
+    approvedPlanPath: parsed.approvedPlanPath || '',
+    taskList: parsed.taskList || [],
+    earlierHandoffs: earlierHandoffs.slice(-6),
+    createdAtUtc: new Date().toISOString(),
+  };
+  writeFileSync(lineagePath, JSON.stringify(lineageData, null, 2) + '\n', 'utf-8');
+
+  const modelHandoff = latestExists ? readFileSync(latestFile, 'utf-8').trim() : '';
+  const nowUtc = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const curTokens = Number(parsed.latestTokens || 0);
+  const tailBlock = modelHandoff
+    ? `\n\n---\n\n## The Handoff (written by the previous context)\n\n${modelHandoff}\n`
+    : '\n\n---\n\nContinue seamlessly from the verbatim user messages, plan, task checklist, and last reply above. Confirm briefly where things stand and pick up the next step.\n';
+
+  const seedTxt =
+    `<!-- handoff-lineage: ${lineagePath} -->\n` +
+    'This session continues earlier work from a Context Handoff transfer.\n' +
+    `- Root conversation: \`${rootConv}\` | Source: \`${convId}\`\n` +
+    `- Handoff #${handoffNum}, created ${nowUtc} at ~${curTokens.toLocaleString('en-US')} tokens (${Math.floor(curTokens / 1000)}k)\n\n` +
+    'You are the same assistant continuing the same work for the same user. Do not announce this handoff wrapper back to the user — pick up cleanly from the next step.\n\n' +
+    `${recorded}${tailBlock}`;
+
+  writeFileSync(chainSeedFile, seedTxt, 'utf-8');
+  return { hasModelHandoff: Boolean(modelHandoff), chars: seedTxt.length, seed: seedTxt, reused: false };
+}
+
+export function readStdinUtf8() {
+  try {
+    return readFileSync(0, 'utf-8');
+  } catch {
+    return '';
+  }
+}
+
+export function writeAsciiJson(obj) {
+  // Pure 7-bit ASCII JSON escapes all non-ASCII chars as \uXXXX — bulletproof across every OS/locale
+  const json = JSON.stringify(obj).replace(/[\u007f-\uffff]/g, (ch) =>
+    '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+  process.stdout.write(json);
+}

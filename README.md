@@ -1,51 +1,49 @@
 # antigravity-context-handoff
 
-**Antigravity sessions with live context visibility, zero-lag compaction recovery, auto-continue, and lossless multi-hop handoffs.**
+**Antigravity sessions with a live native Sidecar context monitor, zero-lag compaction recovery, auto-continue, and lossless multi-hop handoffs.**
 
-An Antigravity-native plugin inspired by [NateMateS/context-handoff](https://github.com/NateMateS/context-handoff) (the Claude Code edition). Zero external runtime dependencies — only Python 3.10+ (stdlib only) and a prebuilt single-file MCP App UI.
+An Antigravity-native plugin inspired by [NateMateS/context-handoff](https://github.com/NateMateS/context-handoff) (the Claude Code edition). **Pure Node.js ESM running on Antigravity's bundled `agy-node`** — zero Python dependency, zero `npm install`, zero build step, identical across **Windows, macOS, and Linux**.
 
 ---
 
 ## What it adds to Antigravity
 
-1. **Live Context Window Monitor (MCP App UI — Side Pane & Left Sidebar)**
-   - **Side pane (`+` menu → *Context Handoff*):** live token meter pinned beside your chat, auto-polling every 2.5 seconds at **zero model-token cost**.
-   - **Left sidebar (*Context Handoff*):** full-page overview of all recent top-level conversations with mini gauges, stage pills, and lifecycle event feed.
-   - Displays exact tokens (`101k / 1,000k`), % of window, visual **Soft (`300k`)** and **Firm (`450k`)** threshold markers, **Cached vs. New** token split (cache hit %), 20-step median `tok/step` pace, estimated steps remaining, peak tokens, compaction count, and saved handoff archives (with in-app Preview and 1-click Open in side pane).
-   - **Live Settings Editor:** tune thresholds and toggles directly from the UI.
-   - **One-Click Actions (in side pane):**
+1. **Native Sidecar Monitor UI (`sidecars/monitor/` — zero MCP prompt-token overhead)**
+   - **Exact active-tab binding:** Antigravity injects the current tab's `conversationId` directly into the panel (never guessing by file timestamps).
+   - **1-click open anywhere:** open from the side pane **`+` menu → Context Handoff**, or click the `[Context Handoff](sidecar://context-handoff/monitor/)` pill directly in chat or threshold banners.
+   - **Live telemetry (ETag + mtime-cached 2.5s polling, zero model tokens):** exact tokens (`101k / 1,000k`), % of window, visual **Soft (`300k`)** and **Firm (`450k`)** threshold pins, **Cached vs. New** token split (cache hit %), 20-step median `tok/step` pace (once ≥10 steps exist), estimated steps remaining, peak tokens, compaction count, and saved archives (with in-panel Preview and 1-click Open in side pane).
+   - **One-Click Actions (explicitly bound to target session):**
      - **Prepare 8-Section Handoff** (`--for-compact`)
-     - **Chain to New Chat** — launches a fresh conversation in the same project directly via Antigravity's native MCP App `ui/message` (`target: "new"`) API with the full verbatim record + staged handoff
+     - **Chain Staged Handoff -> New Chat** — builds a guaranteed-fresh seed, starts a brand-new conversation on the **same model & project** via Antigravity's unsandboxed sidecar API (bypassing terminal HTTP 403), and **jumps straight into the new chat** (`toggleConversation`)
      - **Run `/compact`**
+   - **Live Settings Panel:** edit thresholds & toggles live without polling ever clobbering unsaved inputs. Overrides persist in `PLUGIN_DATA/config.json` and survive plugin updates.
 
 2. **Threshold Awareness (`PreInvocation` + `Stop`)**
-   - **Soft notice (`300k` default, capped at `60%` of window):** informs the model how much room remains (in tokens and steps once ≥10 steps are measured) with disciplined stopping-point rules — finish what builds on loaded context, hand off before fresh reading, never stop right after reading/tracing or asking a question.
-   - **Firm notice (`450k` default, capped at `80%` of window):** stops new large tasks and asks for durable `STATE` or a validated 8-section handoff + `/compact` or chained transfer.
-   - **Mechanism-level `Stop` enforcement:** if a top-level turn finishes normally (`NO_TOOL_CALL`) past the firm threshold without a `STATE` block or recent `handoff-latest.md`, `Stop` asks the model **once** to flush durable state before stopping — zero `PreToolUse` per-tool latency.
-   - **Inline UI banners (`metadata.user_markdown`):** surfaces Soft, Firm, and Compaction status banners cleanly in the chat timeline.
-   - **Subagent-safe:** subagents are automatically identified (`ANTIGRAVITY_SOURCE_METADATA` + step-0 transcript check) and never spammed with soft/firm notices or chained-session prompts.
+   - **Soft notice (`300k` default, capped at `60%` of window):** shows room remaining (tokens + steps once ≥10 steps measured) with disciplined stopping-point rules — finish what builds on loaded context, hand off before fresh reading, never stop right after reading/tracing or asking a question.
+   - **Firm notice (`450k` default, capped at `80%` of window):** stops new large tasks and asks for a durable `STATE` block or validated 8-section handoff + `/compact` or chained transfer.
+   - **Mechanism-level `Stop` enforcement:** if a top-level turn finishes normally (`NO_TOOL_CALL`) past the firm threshold without a `STATE` block (plain or Markdown heading) or recent `handoff-latest.md`, `Stop` asks **once** before stopping — zero `PreToolUse` per-tool latency.
+   - **Inline UI banners (`metadata.user_markdown`):** surfaces Soft, Firm, and Compaction status banners cleanly in the chat timeline alongside a 1-click `[Context Handoff](sidecar://context-handoff/monitor/)` pill.
+   - **Subagent-safe:** subagents are automatically detected (`ANTIGRAVITY_SOURCE_METADATA` matched strictly to `conversationId`, plus step-0 transcript check) and never spammed with soft/firm notices or chained-session prompts.
 
 3. **Zero-Lag Compaction Recovery & Auto-Continue (`PostInvocation` + `Stop` + `PreInvocation`)**
    - Detects Antigravity's `type: "CHECKPOINT"` step immediately when `/compact` or auto-compaction finishes (zero 1-turn lag).
    - Automatically restores **both** the deterministic verbatim record **and** any pre-compaction 8-section handoff (`handoff-latest.md`).
-   - Coordinates `PostInvocation` (`terminationBehavior: "force_continue"`) and `Stop` (`decision: "continue"`) with a single-fire `lastCheckpointStep` lock so compaction visibly announces itself and continues active work without leaving a dead blank response.
+   - Coordinates `PostInvocation` (`terminationBehavior: "force_continue"`) and `Stop` (`decision: "continue"`) with a single-fire `lastCheckpointStep` lock so compaction visibly confirms completion and continues active work instead of leaving a dead blank response.
 
 4. **Lossless Multi-Hop Handoff Skill (`skills/handoff/SKILL.md`)**
    - Validates all 8 required handoff sections (*Goal, Status, Decisions, Outputs, Verification, Open questions, Gotchas, Next step*).
-   - Persists lossless lineage in `handoff-lineage.json` across Hop #1 → #2 → #3 so earlier verbatim user messages, approved plans, active tasks, loaded skills, and full transcript chains never wear away.
+   - Persists lossless lineage in `handoff-lineage.json` across Hop #1 → #2 → #3 so earlier verbatim user messages, approved plans, active tasks, loaded skills, earlier handoffs, and full transcript chains never wear away.
 
 ---
 
 ## What code records deterministically
 
-Every compaction recovery and chained handoff includes these code-captured sections — none depend on what the model remembers:
-
 | Section | What it captures |
 |---|---|
-| **Reading rules & provenance** | User's words always win (later beats earlier); recorded sections are exact as of capture; model handoff/summary is best understanding — check anything marked unverified. |
+| **Reading rules & provenance** | User's words always win (later beats earlier); recorded sections are exact as of capture; model handoff/summary is best understanding — verify anything marked unverified. |
 | **Skills loaded** | Loaded `SKILL.md` names & paths (excluding `handoff` itself); carries full skill text up to `40,000` chars on chained new-session transfers. |
 | **Verbatim user messages** | Every `USER_EXPLICIT` message + structured `ask_question` answers across the full multi-hop chain, oldest first, multiline-indented so pasted `###` lines can never forge headings. First message always stays; newest fit up to `12,000` chars inline with full text archived in `handoff-messages.md`. |
-| **Latest approved plan** | Latest artifact written with `RequestFeedback: true` or `implementation_plan.md`, verbatim up to `8,000` chars. |
+| **Latest approved plan** | Latest artifact written with `RequestFeedback: true` or `implementation_plan.md`, verbatim up to `8,000` chars, carried across hops. |
 | **Active task checklist** | Latest `update_steps` list carried across hops (capped at 30 dropping oldest finished first; automatically cleared once all items are `done`/`skipped`). |
 | **Git state** | `git status --short --branch` and `git log --oneline -5` (each line clipped to 200 chars). |
 | **Files touched** | Paths edited/written (`edit_file`, `write_file`) and read (`read_file`); explicitly notes shell edits aren't tracked and to re-read before editing. |
@@ -61,15 +59,7 @@ Every compaction recovery and chained handoff includes these code-captured secti
 
 ## Install
 
-Requires **Google Antigravity** and **Python 3.10+** on `PATH`. No `pip install` or `npm install` needed.
-
-### Windows (PowerShell)
-
-```powershell
-git clone https://github.com/NateMateS/antigravity-context-handoff.git
-cd antigravity-context-handoff
-.\install.ps1
-```
+Requires **Google Antigravity** (uses Antigravity's bundled `agy-node` runtime — no Python, no `npm install`, no build step).
 
 ### macOS / Linux
 
@@ -79,26 +69,32 @@ cd antigravity-context-handoff
 bash ./install.sh
 ```
 
-Antigravity automatically discovers plugins in `~/.gemini/config/plugins/context-handoff/`. Open the **Context Handoff** monitor anytime from:
-- A conversation's side pane **`+` menu → Context Handoff**,
-- The **left sidebar → Context Handoff**, or
-- Asking the agent to open the Context Handoff monitor (`open_context_monitor`).
+### Windows (PowerShell)
+
+```powershell
+git clone https://github.com/NateMateS/antigravity-context-handoff.git
+cd antigravity-context-handoff
+.\install.ps1
+```
+
+Antigravity discovers plugins in `~/.gemini/config/plugins/context-handoff/` automatically. Open the monitor from the side pane **`+` menu → Context Handoff**, or click `[Context Handoff](sidecar://context-handoff/monitor/)` in chat.
 
 ---
 
 ## Configuration
 
-Edit settings live from the **Settings** button inside the Context Handoff UI, or directly in `~/.gemini/config/plugins/context-handoff/config.json`:
+Edit settings live from the **Settings** panel inside the Context Handoff sidecar (saved to `PLUGIN_DATA/config.json`, layered over `PLUGIN_ROOT/config.json` defaults so updates never overwrite your settings):
 
 | Key | Default | Meaning |
 |---|---|---|
 | `softTokens` | `300000` | Soft threshold for 1M-window models (capped at `softWindowRatio` of window). |
 | `firmTokens` | `450000` | Firm threshold for 1M-window models (capped at `firmWindowRatio` of window). |
-| `softWindowRatio` | `0.60` | Window cap for soft threshold (gives `120k` on 200k-window models). |
-| `firmWindowRatio` | `0.80` | Window cap for firm threshold (gives `160k` on 200k-window models). |
-| `minGrowthAfterReset` | `40000` | Minimum token growth after session start/compaction before another notice fires (also bounded by `25%` of `softTokens`). |
-| `autoContinueAfterCompaction` | `true` | Auto-continue & visibly announce completion immediately after a `CHECKPOINT` step. |
-| `enforceFirmOnStop` | `true` | Ask once on `NO_TOOL_CALL` turn end past firm threshold if no `STATE` or recent `handoff-latest.md` was saved. |
+| `softWindowRatio` | `0.60` | Window cap for soft threshold (`120k` on 200k-window models). |
+| `firmWindowRatio` | `0.80` | Window cap for firm threshold (`160k` on 200k-window models). |
+| `minGrowthAfterReset` | `40000` | Minimum token growth after session start/compaction before another notice fires (honored directly down to a 10k floor). |
+| `minPaceSteps` / `paceWindow` | `10` / `20` | Minimum deltas required before reporting step estimates, computed as median over the last 20 steps. |
+| `autoContinueAfterCompaction` | `true` | Auto-continue & visibly confirm completion immediately after a `CHECKPOINT` step. |
+| `enforceFirmOnStop` | `true` | Ask once on `NO_TOOL_CALL` turn end past firm threshold if no `STATE` block or recent `handoff-latest.md` was saved. |
 | `skipSubagentsForNotices` | `true` | Keep subagents free of soft/firm notices and stop enforcement. |
 | `recoverSubagentsAfterCompaction` | `true` | Restore verbatim recovery record if a long-lived subagent compacts. |
 
@@ -106,22 +102,17 @@ Edit settings live from the **Settings** button inside the Context Handoff UI, o
 
 ## Architecture & Design Trade-Offs
 
-- **O(1) steady-state hooks:** `PreInvocation` seeks only the last 128 KB of `transcript.jsonl` (~1 ms); `PostInvocation` checks raw tail bytes for `"CHECKPOINT"` (<0.1 ms) and exits `{}` on normal invocations. Full transcript parsing runs **only** on compaction recovery or explicit handoffs.
-- **Why `Stop` enforcement instead of `PreToolUse "*"` tool gating:** Antigravity command hooks spawn a subprocess per invocation. Gating every tool call via `PreToolUse "*"` adds ~70–80 ms to every single tool call all session long. Using `Stop` (`NO_TOOL_CALL`) gives mechanism-level enforcement at turn boundaries with zero per-tool latency.
-- **Windows encoding safety:** All hooks launch with `python -X utf8`, reconfigure `stdin`/`stdout` to UTF-8, and serialize JSON with `ensure_ascii=True` so Windows `cp1252` environments never drop Unicode banners or messages.
+- **Zero-dependency bundled Node ESM:** Both the Sidecar UI (`sidecars/monitor/main.mjs`) and all 3 hooks (`scripts/*.mjs`) run on Antigravity's bundled `agy-node` (`v24+`) with zero external packages — eliminating Windows vs. macOS/Linux `python`/`python3` incompatibilities and Windows `cp1252` issues.
+- **O(1) steady-state hooks & ETag-cached sidecar:** `PreInvocation` seeks only the last 128 KB of `transcript.jsonl`; `PostInvocation` checks raw tail bytes for `"type":"CHECKPOINT"` (<0.1 ms) and exits `{}` on normal steps; the Sidecar caches per-session summaries by `(mtimeMs, size, ino)` and returns `{ unchanged: true }` on matching ETag.
+- **Why `Stop` enforcement instead of `PreToolUse "*"` tool gating:** Command hooks spawn per event; gating every tool call adds subprocess overhead to every single tool call all session long. `Stop` (`NO_TOOL_CALL`) gives mechanism-level enforcement at turn boundaries with zero per-tool lag.
 
 ---
 
-## Development & Testing
+## Testing
 
 ```bash
-# Run the full hook, parity, cp1252, and MCP server test suite
-python tests/test_context_handoff.py
-
-# Rebuild the single-file MCP App UI bundle (ui/app.html) after editing ui-src/
-cd ui-src
-npm install
-npm run build
+agy-node --test tests/test_context_handoff.mjs
+# (or `node --test tests/test_context_handoff.mjs` on Node 20+)
 ```
 
 See [PRIVACY.md](PRIVACY.md) and [SECURITY.md](SECURITY.md) for data-handling and vulnerability reporting details.

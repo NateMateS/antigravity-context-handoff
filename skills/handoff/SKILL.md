@@ -16,6 +16,9 @@ description: >-
 
 Use this skill to preserve 100% of your verbatim user instructions, decisions, verification evidence, and workspace state across either **same-tab `/compact`** or a **chained fresh conversation**.
 
+You can also offer the user a 1-click pill to open the live context monitor panel anytime:
+`[Context Handoff](sidecar://context-handoff/monitor/)`
+
 **Hard guard:** Never invoke chained mode from inside a subagent (subagents report back via `send_message` and must not spawn orphan top-level conversations).
 
 ---
@@ -32,7 +35,7 @@ Use this skill to preserve 100% of your verbatim user instructions, decisions, v
 ## Procedure
 
 ### 1. Write the validated 8-section handoff draft
-Write `<Artifact Directory Path>/handoff-draft.md` containing **all 8 required markdown headings** (`chain_handoff.py` rejects drafts missing any heading). Focus only on what requires understanding — do *not* duplicate verbatim user messages, approved plans, task lists, git state, file paths, commands, images, or wakeups, which the script records deterministically:
+Write `<Artifact Directory Path>/handoff-draft.md` containing **all 8 required markdown headings** (`chain_handoff.mjs` rejects drafts missing any heading). Focus only on what requires understanding — do *not* duplicate verbatim user messages, approved plans, task lists, git state, file paths, commands, images, or wakeups, which the script records deterministically:
 
 ```markdown
 ## 1. Goal
@@ -62,28 +65,42 @@ The exact immediate next action and which files/lines to read first (or "Wait fo
 
 *(When continuing an earlier handoff, carry forward every still-valid decision, gotcha, and open question written out directly — never merely pointed to.)*
 
-### 2. Run `chain_handoff.py`
+### 2. Run `chain_handoff.mjs`
 
-Locate the plugin script relative to this skill (`../../scripts/chain_handoff.py`, i.e., `$HOME/.gemini/config/plugins/context-handoff/scripts/chain_handoff.py`):
+Run with Antigravity's bundled `agy-node` (or `node` if outside Antigravity) pointing to the plugin script next to this skill (`~/.gemini/config/plugins/context-handoff/scripts/chain_handoff.mjs`):
 
-* **Mode A — Same-Tab Pre-Compaction Flush (always works offline, recommended default before `/compact`):**
-  ```powershell
-  python "$env:USERPROFILE\.gemini\config\plugins\context-handoff\scripts\chain_handoff.py" `
-    --handoff "<Artifact Directory Path>\handoff-draft.md" `
-    --for-compact
-  ```
+* **Mode A — Same-Tab Pre-Compaction & Sidecar Staging (always works offline, recommended default):**
+  * **macOS / Linux:**
+    ```bash
+    agy-node "$HOME/.gemini/config/plugins/context-handoff/scripts/chain_handoff.mjs" \
+      --handoff "<Artifact Directory Path>/handoff-draft.md" \
+      --for-compact
+    ```
+  * **Windows (PowerShell):**
+    ```powershell
+    agy-node "$env:USERPROFILE\.gemini\config\plugins\context-handoff\scripts\chain_handoff.mjs" `
+      --handoff "<Artifact Directory Path>\handoff-draft.md" `
+      --for-compact
+    ```
   This saves `handoff-latest.md`, `handoff-chain-seed.md`, a numbered archive `handoff-<N>.md`, and `handoff-lineage.json`. Then tell the user to either:
   1. Run `/compact` right here (the plugin automatically restores the verbatim record + `handoff-latest.md` and auto-continues), or
-  2. Click **Chain to Fresh Conversation** in the **Context Handoff** side pane (`open_context_monitor`).
+  2. Open [Context Handoff](sidecar://context-handoff/monitor/) and click **Chain Staged Handoff -> New Chat** (launches a fresh conversation on the same model & project via the unsandboxed sidecar API and jumps straight into it).
 
-* **Mode B — Chained Fresh Conversation (`CreateConversation`):**
-  ```powershell
-  python "$env:USERPROFILE\.gemini\config\plugins\context-handoff\scripts\chain_handoff.py" `
-    --handoff "<Artifact Directory Path>\handoff-draft.md" `
-    --title "<Short Title — Handoff>"
-  ```
+* **Mode B — Direct CLI Chained Fresh Conversation (`CreateConversation`):**
+  * **macOS / Linux:**
+    ```bash
+    agy-node "$HOME/.gemini/config/plugins/context-handoff/scripts/chain_handoff.mjs" \
+      --handoff "<Artifact Directory Path>/handoff-draft.md" \
+      --title "<Short Title — Handoff>"
+    ```
+  * **Windows (PowerShell):**
+    ```powershell
+    agy-node "$env:USERPROFILE\.gemini\config\plugins\context-handoff\scripts\chain_handoff.mjs" `
+      --handoff "<Artifact Directory Path>\handoff-draft.md" `
+      --title "<Short Title — Handoff>"
+    ```
   * **On exit code `0`:** Reply concisely linking to the fresh session:
     `Handed off to a fresh context: [<Title>](conversation://<new-conversation-id>) (archived at <archive-path>).`
   * **On exit code `4` (terminal HTTP proxy blocked localhost `ConversationService` with HTTP 403):** Do **not** retry blindly. Everything is already saved to `handoff-latest.md`, `handoff-chain-seed.md`, and `handoff-<N>.md` — tell the user concisely and offer:
-    1. Click **Chain to Fresh Conversation** in the **Context Handoff** side pane (uses Antigravity's native MCP App API, bypassing the terminal proxy), or
+    1. Click **Chain Staged Handoff -> New Chat** in [Context Handoff](sidecar://context-handoff/monitor/) (bypasses the terminal proxy via Antigravity's native sidecar API), or
     2. Run `/compact` right here for automatic same-tab recovery.
