@@ -1377,14 +1377,15 @@ const seriesCache = new Map();
  * cached by (mtimeMs, size, ino) so 2.5s polls cost O(1).
  */
 export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
+  const empty = { points: [], checkpoints: [], preserved: { messages: 0, files: 0, skills: 0 } };
   if (!transcriptPath || !existsSync(transcriptPath)) {
-    return { points: [], checkpoints: [] };
+    return empty;
   }
   let st;
   try {
     st = statSync(transcriptPath);
   } catch {
-    return { points: [], checkpoints: [] };
+    return empty;
   }
   const key = `${st.mtimeMs}:${st.size}:${st.ino}`;
   const hit = seriesCache.get(transcriptPath);
@@ -1392,6 +1393,9 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
 
   const rawPoints = [];
   const checkpoints = [];
+  let msgCount = 0;
+  const filesSet = new Set();
+  const skillsSet = new Set();
   try {
     for (const line of readFileSync(transcriptPath, 'utf-8').split(/\r?\n/)) {
       if (!line.trim()) continue;
@@ -1402,7 +1406,9 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
         continue;
       }
       const step = typeof d.step_index === 'number' ? d.step_index : rawPoints.length;
-      if (d.type === 'CHECKPOINT') {
+      if (d.type === 'USER_INPUT' && d.source === 'USER_EXPLICIT') {
+        msgCount++;
+      } else if (d.type === 'CHECKPOINT') {
         checkpoints.push(step);
       } else if (d.type === 'PLANNER_RESPONSE') {
         const inp = Number(d.input_tokens || 0);
@@ -1411,10 +1417,22 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
         if (total > 0) {
           rawPoints.push({ step, total, cached: cache });
         }
+        for (const tc of d.tool_calls || []) {
+          const nm = tc.name || '';
+          const p = decodeArg(tc.args?.Path);
+          if (typeof p === 'string' && p) {
+            if (nm === 'edit_file' || nm === 'write_file') {
+              filesSet.add(normPathKey(p));
+            } else if (nm === 'read_file' && p.replace(/\\/g, '/').toLowerCase().endsWith('/skill.md')) {
+              const sk = basename(dirname(p)).toLowerCase();
+              if (sk !== 'handoff') skillsSet.add(sk);
+            }
+          }
+        }
       }
     }
   } catch {
-    return { points: [], checkpoints: [] };
+    return empty;
   }
 
   let points = rawPoints;
@@ -1434,7 +1452,11 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
     points = [...keepIdx].sort((a, b) => a - b).map((i) => rawPoints[i]);
   }
 
-  const value = { points, checkpoints };
+  const value = {
+    points,
+    checkpoints,
+    preserved: { messages: msgCount, files: filesSet.size, skills: skillsSet.size },
+  };
   seriesCache.set(transcriptPath, { key, value });
   if (seriesCache.size > 32) seriesCache.delete(seriesCache.keys().next().value);
   return value;

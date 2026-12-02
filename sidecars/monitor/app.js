@@ -67,6 +67,14 @@
     return 'var(--ok)';
   }
 
+  function archiveDescription(name) {
+    if (name === 'handoff-messages.md') return 'Verbatim user message archive across session';
+    if (name === 'handoff-latest.md') return 'Staged handoff summary (restored automatically after /compact)';
+    if (name === 'handoff-chain-seed.md') return 'Complete new-chat transfer payload with skills & lineage';
+    if (/^handoff-\d+\.md$/i.test(name)) return 'Numbered session handoff archive';
+    return 'Session handoff artifact';
+  }
+
   function showToast(kind, text, actionBtn = null) {
     const el = $('toast');
     el.className = `toast ${kind === 'ok' ? 'ok' : kind === 'err' ? 'err' : ''}`;
@@ -80,44 +88,6 @@
       el.appendChild(btn);
     }
     el.classList.remove('hidden');
-  }
-
-  function describeEvent(ev) {
-    const name = ev.event || 'event';
-    if (name === 'compaction_auto_continue' || name === 'compaction_detected') {
-      const before = fmtTokens(ev.beforeTokens);
-      const after = ev.afterTokens ? ` → ${fmtTokens(ev.afterTokens)}` : ' (zero-lag)';
-      return {
-        label: `Compaction #${ev.compactionNum ?? 1}`,
-        detail: `${before}${after}`,
-        kind: 'compacted',
-      };
-    }
-    if (name === 'firm_notice') {
-      return { label: 'Firm threshold reached', detail: fmtTokens(ev.tokens), kind: 'firm' };
-    }
-    if (name === 'soft_notice') {
-      return { label: 'Soft threshold reached', detail: fmtTokens(ev.tokens), kind: 'soft' };
-    }
-    if (name === 'stop_firm_enforced') {
-      return { label: 'Stop guard prompted state flush', detail: fmtTokens(ev.tokens), kind: 'firm' };
-    }
-    if (name === 'handoff_prepared_for_compact') {
-      return { label: `Handoff #${ev.handoffNum ?? 1} staged`, detail: 'Ready to compact or chain', kind: 'healthy' };
-    }
-    if (name === 'chained_handoff_created') {
-      return { label: `Chained handoff #${ev.handoffNum ?? 1}`, detail: 'Fresh conversation started', kind: 'healthy' };
-    }
-    return { label: name.replace(/_/g, ' '), detail: '', kind: 'neutral' };
-  }
-
-  function populateSettings(cfg) {
-    if (!cfg) return;
-    $('cfg-soft').value = String(Math.round(cfg.softTokens / 1000));
-    $('cfg-firm').value = String(Math.round(cfg.firmTokens / 1000));
-    $('cfg-growth').value = String(Math.round(cfg.minGrowthAfterReset / 1000));
-    $('cfg-autocont').checked = Boolean(cfg.autoContinueAfterCompaction);
-    $('cfg-stop').checked = Boolean(cfg.enforceFirmOnStop);
   }
 
   function syncThemeFromHost() {
@@ -141,27 +111,68 @@
   }
 
   window.addEventListener('message', (e) => {
-    if (e.data?.type === 'theme-change') {
-      queueMicrotask(syncThemeFromHost);
-    }
+    if (e.data?.type === 'theme-change') queueMicrotask(syncThemeFromHost);
   });
   queueMicrotask(syncThemeFromHost);
 
-  function buildTrajectorySvg(act, widthPx) {
+  function describeEvent(ev) {
+    const name = ev.event || 'event';
+    if (name === 'compaction_auto_continue' || name === 'compaction_detected') {
+      const before = fmtTokens(ev.beforeTokens);
+      const after = ev.afterTokens ? ` → ${fmtTokens(ev.afterTokens)}` : ' (zero-lag)';
+      return { label: `Compaction #${ev.compactionNum ?? 1}`, detail: `${before}${after}`, kind: 'compacted' };
+    }
+    if (name === 'firm_notice') return { label: 'Firm threshold reached', detail: fmtTokens(ev.tokens), kind: 'firm' };
+    if (name === 'soft_notice') return { label: 'Soft threshold reached', detail: fmtTokens(ev.tokens), kind: 'soft' };
+    if (name === 'stop_firm_enforced') return { label: 'Stop guard prompted state flush', detail: fmtTokens(ev.tokens), kind: 'firm' };
+    if (name === 'handoff_prepared_for_compact') return { label: `Handoff #${ev.handoffNum ?? 1} staged`, detail: 'Ready to compact or chain', kind: 'healthy' };
+    if (name === 'chained_handoff_created') return { label: `Chained handoff #${ev.handoffNum ?? 1}`, detail: 'Fresh chat started', kind: 'healthy' };
+    return { label: name.replace(/_/g, ' '), detail: '', kind: 'neutral' };
+  }
+
+  function populateSettings(cfg) {
+    if (!cfg) return;
+    $('cfg-soft').value = String(Math.round(cfg.softTokens / 1000));
+    $('cfg-firm').value = String(Math.round(cfg.firmTokens / 1000));
+    $('cfg-growth').value = String(Math.round(cfg.minGrowthAfterReset / 1000));
+    $('cfg-autocont').checked = Boolean(cfg.autoContinueAfterCompaction);
+    $('cfg-stop').checked = Boolean(cfg.enforceFirmOnStop);
+  }
+
+  // Build smooth cubic path for continuous growth, preserving sharp vertical drops at compaction cliffs
+  function buildSmoothPath(coords) {
+    if (coords.length < 2) return '';
+    let d = `M${coords[0].x.toFixed(1)},${coords[0].y.toFixed(1)}`;
+    for (let i = 1; i < coords.length; i++) {
+      const p0 = coords[i - 1];
+      const p1 = coords[i];
+      const isCliff = p0.total >= 80_000 && p1.total <= p0.total * 0.65;
+      if (isCliff) {
+        d += ` L${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
+      } else {
+        const dx = (p1.x - p0.x) * 0.42;
+        d += ` C${(p0.x + dx).toFixed(1)},${p0.y.toFixed(1)} ${(p1.x - dx).toFixed(1)},${p1.y.toFixed(1)} ${p1.x.toFixed(1)},${p1.y.toFixed(1)}`;
+      }
+    }
+    return d;
+  }
+
+  function buildTrajectorySvg(act) {
     const pts = act.trajectory?.points || [];
     const ckpts = act.trajectory?.checkpoints || [];
     if (pts.length < 2) return '';
 
-    const W = Math.max(240, Math.round(widthPx || $('monitor-root')?.clientWidth || 440));
-    const H = 108;
-    const padT = 14;
-    const padB = 8;
+    const containerW = $('monitor-root')?.clientWidth || 440;
+    const W = Math.max(240, Math.round(containerW - 38));
+    const H = 118;
+    const padT = 16;
+    const padB = 10;
     const padR = 4;
     const plotW = W - padR;
     const plotH = H - padT - padB;
 
     const maxData = Math.max(...pts.map((p) => p.total), act.firmTokens * 1.08);
-    const yMax = Math.min(act.window, Math.max(maxData * 1.08, act.softTokens * 1.15));
+    const yMax = Math.min(act.window, Math.max(maxData * 1.1, act.softTokens * 1.18));
     const minStep = pts[0].step;
     const maxStep = Math.max(minStep + 1, pts[pts.length - 1].step);
 
@@ -169,7 +180,7 @@
     const yOf = (tok) => padT + plotH - Math.min(1, Math.max(0, tok / yMax)) * plotH;
 
     const coords = pts.map((p) => ({ ...p, x: xOf(p.step), y: yOf(p.total) }));
-    const lineD = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
+    const lineD = buildSmoothPath(coords);
     const areaD = `${lineD} L${coords[coords.length - 1].x.toFixed(1)},${H - padB} L${coords[0].x.toFixed(1)},${H - padB} Z`;
 
     const ySoft = yOf(act.softTokens);
@@ -178,14 +189,19 @@
     const last = coords[coords.length - 1];
     const lastPct = last.total > 0 ? Math.round((last.cached / last.total) * 100) : 0;
 
+    // Subtle vertical quarter gridlines
+    const vGrid = [0.25, 0.5, 0.75]
+      .map((f) => `<line x1="${(plotW * f).toFixed(1)}" y1="${padT}" x2="${(plotW * f).toFixed(1)}" y2="${H - padB}" stroke="var(--fg)" stroke-opacity="0.045" stroke-width="1"/>`)
+      .join('');
+
     const ckptLines = ckpts
       .filter((s) => s >= minStep && s <= maxStep)
       .map((s, idx) => {
         const cx = xOf(s);
-        const labelX = cx > plotW - 26 ? cx - 18 : cx + 5;
+        const lx = cx > plotW - 28 ? cx - 20 : cx + 5;
         return `
-          <line x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${H - padB}" stroke="var(--info)" stroke-opacity="0.48" stroke-width="1" stroke-dasharray="2 3"/>
-          <text x="${labelX.toFixed(1)}" y="${padT + 9}" fill="var(--info)" font-size="10" font-family="var(--mono)">C${idx + 1}</text>
+          <line x1="${cx.toFixed(1)}" y1="${padT}" x2="${cx.toFixed(1)}" y2="${H - padB}" stroke="var(--info)" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="2 3"/>
+          <text x="${lx.toFixed(1)}" y="${padT + 9}" fill="var(--info)" font-size="9.5" font-family="var(--mono)">C${idx + 1}</text>
         `;
       })
       .join('');
@@ -193,26 +209,36 @@
     return `
       <div class="chart-block">
         <div class="chart-head">
-          <span>Session trajectory</span>
+          <span class="chart-title">Context trajectory</span>
           <span id="chart-readout" class="chart-readout num">Step #${last.step} · ${fmtTokens(last.total)} (${lastPct}% cached)</span>
         </div>
-        <svg id="trajectory-svg" class="chart-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" data-w="${W}" role="img" aria-label="Context token trajectory over session steps">
-          <defs>
-            <linearGradient id="chAreaGrad" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.18"/>
-              <stop offset="100%" stop-color="${strokeCol}" stop-opacity="0.0"/>
-            </linearGradient>
-          </defs>
-          <line x1="0" y1="${yFirm.toFixed(1)}" x2="${plotW}" y2="${yFirm.toFixed(1)}" stroke="var(--danger)" stroke-opacity="0.30" stroke-width="1" stroke-dasharray="3 4"/>
-          <text x="${plotW - 2}" y="${Math.max(10, yFirm - 4).toFixed(1)}" text-anchor="end" fill="var(--danger)" fill-opacity="0.72" font-size="10" font-family="var(--mono)">firm ${fmtTokens(act.firmTokens)}</text>
-          <line x1="0" y1="${ySoft.toFixed(1)}" x2="${plotW}" y2="${ySoft.toFixed(1)}" stroke="var(--warn)" stroke-opacity="0.34" stroke-width="1" stroke-dasharray="3 4"/>
-          <text x="${plotW - 2}" y="${Math.max(10, ySoft - 4).toFixed(1)}" text-anchor="end" fill="var(--warn)" fill-opacity="0.78" font-size="10" font-family="var(--mono)">soft ${fmtTokens(act.softTokens)}</text>
-          ${ckptLines}
-          <path d="${areaD}" fill="url(#chAreaGrad)"/>
-          <path d="${lineD}" fill="none" stroke="${strokeCol}" stroke-width="1.75" stroke-linejoin="round" stroke-linecap="round"/>
-          <line id="chart-cursor" x1="${last.x.toFixed(1)}" y1="${padT}" x2="${last.x.toFixed(1)}" y2="${H - padB}" stroke="var(--fg)" stroke-opacity="0" stroke-width="1"/>
-          <circle id="chart-dot" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="3.5" fill="${strokeCol}" stroke="var(--bg)" stroke-width="1.75"/>
-        </svg>
+        <div class="chart-stage">
+          <div id="chart-tip" class="chart-tip num"></div>
+          <svg id="trajectory-svg" class="chart-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" data-w="${W}" role="img" aria-label="Context token trajectory">
+            <defs>
+              <linearGradient id="chAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.22"/>
+                <stop offset="100%" stop-color="${strokeCol}" stop-opacity="0.0"/>
+              </linearGradient>
+              <radialGradient id="chDotGlow" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.55"/>
+                <stop offset="100%" stop-color="${strokeCol}" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+            ${vGrid}
+            <line x1="0" y1="${(H - padB).toFixed(1)}" x2="${plotW}" y2="${(H - padB).toFixed(1)}" stroke="var(--fg)" stroke-opacity="0.08" stroke-width="1"/>
+            <line x1="0" y1="${yFirm.toFixed(1)}" x2="${plotW}" y2="${yFirm.toFixed(1)}" stroke="var(--danger)" stroke-opacity="0.34" stroke-width="1" stroke-dasharray="3 4"/>
+            <text x="2" y="${Math.max(10, yFirm - 4).toFixed(1)}" text-anchor="start" fill="var(--danger)" fill-opacity="0.82" font-size="9.5" font-family="var(--mono)">firm ${fmtTokens(act.firmTokens)}</text>
+            <line x1="0" y1="${ySoft.toFixed(1)}" x2="${plotW}" y2="${ySoft.toFixed(1)}" stroke="var(--warn)" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="3 4"/>
+            <text x="2" y="${Math.max(10, ySoft - 4).toFixed(1)}" text-anchor="start" fill="var(--warn)" fill-opacity="0.85" font-size="9.5" font-family="var(--mono)">soft ${fmtTokens(act.softTokens)}</text>
+            ${ckptLines}
+            <path d="${areaD}" fill="url(#chAreaGrad)"/>
+            <path d="${lineD}" fill="none" stroke="${strokeCol}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+            <line id="chart-cursor" x1="${last.x.toFixed(1)}" y1="${padT}" x2="${last.x.toFixed(1)}" y2="${H - padB}" stroke="var(--fg)" stroke-opacity="0" stroke-width="1"/>
+            <circle id="chart-glow" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="10" fill="url(#chDotGlow)"/>
+            <circle id="chart-dot" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="3.4" fill="${strokeCol}" stroke="var(--bg)" stroke-width="1.75"/>
+          </svg>
+        </div>
       </div>
     `;
   }
@@ -220,35 +246,51 @@
   function bindTrajectoryHover(act) {
     const svg = $('trajectory-svg');
     const readout = $('chart-readout');
+    const tip = $('chart-tip');
     const dot = $('chart-dot');
+    const glow = $('chart-glow');
     const cursor = $('chart-cursor');
     const pts = act.trajectory?.points || [];
     if (!svg || !readout || pts.length < 2) return;
 
     const W = Number(svg.getAttribute('data-w')) || 440;
-    const H = 108;
-    const padT = 14;
-    const padB = 8;
+    const H = 118;
+    const padT = 16;
+    const padB = 10;
     const plotW = W - 4;
     const plotH = H - padT - padB;
     const maxData = Math.max(...pts.map((p) => p.total), act.firmTokens * 1.08);
-    const yMax = Math.min(act.window, Math.max(maxData * 1.08, act.softTokens * 1.15));
+    const yMax = Math.min(act.window, Math.max(maxData * 1.1, act.softTokens * 1.18));
     const minStep = pts[0].step;
     const maxStep = Math.max(minStep + 1, pts[pts.length - 1].step);
-    const coords = pts.map((p) => ({
+    const coords = pts.map((p, i) => ({
       ...p,
+      delta: i > 0 ? p.total - pts[i - 1].total : 0,
       x: ((p.step - minStep) / (maxStep - minStep)) * plotW,
       y: padT + plotH - Math.min(1, Math.max(0, p.total / yMax)) * plotH,
     }));
 
     const showPoint = (c, hovering) => {
       const pct = c.total > 0 ? Math.round((c.cached / c.total) * 100) : 0;
+      const dStr = c.delta > 0 ? ` · +${fmtTokens(c.delta)}` : c.delta < -10000 ? ` · compacted` : '';
       readout.textContent = `Step #${c.step} · ${fmtTokens(c.total)} (${pct}% cached)`;
       dot.setAttribute('cx', c.x.toFixed(1));
       dot.setAttribute('cy', c.y.toFixed(1));
+      glow.setAttribute('cx', c.x.toFixed(1));
+      glow.setAttribute('cy', c.y.toFixed(1));
       cursor.setAttribute('x1', c.x.toFixed(1));
       cursor.setAttribute('x2', c.x.toFixed(1));
-      cursor.setAttribute('stroke-opacity', hovering ? '0.22' : '0');
+      cursor.setAttribute('stroke-opacity', hovering ? '0.24' : '0');
+      if (tip) {
+        if (hovering) {
+          tip.textContent = `#${c.step} · ${fmtTokens(c.total)}${dStr}`;
+          const pctX = Math.max(14, Math.min(86, (c.x / W) * 100));
+          tip.style.left = `${pctX}%`;
+          tip.classList.add('show');
+        } else {
+          tip.classList.remove('show');
+        }
+      }
     };
 
     svg.addEventListener('pointermove', (e) => {
@@ -272,28 +314,51 @@
     });
   }
 
+  // Strictly symmetric 16x16 optical-grid icons centered at (8.0, 8.0)
   const ICONS = {
-    handoff: '<svg viewBox="0 0 16 16"><path d="M3 4.5h10M3 8h7M3 11.5h5M11.5 9.5 14 12l-2.5 2.5"/></svg>',
-    newChat: '<svg viewBox="0 0 16 16"><path d="M5 11 11.5 4.5M6.5 4.5h5v5"/></svg>',
-    compact: '<svg viewBox="0 0 16 16"><path d="M3 5.5h10M5 8h6M3 10.5h10"/></svg>',
+    handoff:
+      '<svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<path d="M6.5 3.5H4a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h2.5"/>' +
+      '<path d="M10 5 13 8l-3 3"/>' +
+      '<path d="M6.5 8H13"/>' +
+      '</svg>',
+    newChat:
+      '<svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<path d="M4.5 11.5 11.5 4.5"/>' +
+      '<path d="M6 4.5h5.5V10"/>' +
+      '</svg>',
+    compact:
+      '<svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<path d="M3 8h10"/>' +
+      '<path d="M8 2.5v3.5m0 0-2-2m2 2 2-2"/>' +
+      '<path d="M8 13.5V10m0 0-2 2m2-2 2 2"/>' +
+      '</svg>',
   };
 
   function renderMonitor(snap) {
     const act = snap.active;
     if (!act) {
+      document.body.dataset.stage = 'healthy';
       $('hdr-title').textContent = 'Context Handoff';
       $('monitor-root').innerHTML = '<div class="empty">Waiting for the first model step in this conversation.</div>';
       return;
     }
 
+    document.body.dataset.stage = act.stage || 'healthy';
     $('hdr-title').textContent = act.title || 'Context Handoff';
     $('hdr-title').title = act.title || '';
 
     const win = Math.max(1, act.window);
     const cachedPct = Math.min(100, (act.latestCached / win) * 100);
     const newPct = Math.min(100 - cachedPct, (act.latestInput / win) * 100);
-    const softPct = Math.min(92, Math.max(8, (act.softTokens / win) * 100));
-    const firmPct = Math.min(95, Math.max(softPct + 12, (act.firmTokens / win) * 100));
+    const totalPct = Math.min(100, cachedPct + newPct);
+    const softPct = Math.min(88, Math.max(10, (act.softTokens / win) * 100));
+    const firmPct = Math.min(92, Math.max(softPct + 14, (act.firmTokens / win) * 100));
+
+    const minorTicks = [10, 20, 30, 40, 50, 60, 70, 80, 90]
+      .filter((p) => Math.abs(p - softPct) > 3 && Math.abs(p - firmPct) > 3)
+      .map((p) => `<span class="ruler-minor" style="left:${p}%"></span>`)
+      .join('');
 
     const roomLine =
       act.stage === 'firm'
@@ -302,33 +367,66 @@
         ? `${fmtTokens(act.roomToFirm)} before firm${act.stepsToFirm ? ` (~${act.stepsToFirm} steps)` : ''}`
         : `${fmtTokens(act.roomToSoft)} before soft${act.stepsToSoft ? ` (~${act.stepsToSoft} steps)` : ''}`;
 
+    const hasDraft = Boolean(act.hasLatestHandoff);
     const advice =
       act.isSubagent
-        ? 'Subagent context — handoff actions are disabled here.'
+        ? 'Subagent session — handoff controls are disabled here.'
+        : hasDraft
+        ? 'A validated handoff draft is staged and ready — open a fresh chat on this model or apply via /compact.'
         : act.stage === 'firm'
-        ? 'Past firm threshold. Stage a handoff now, then compact or continue in a fresh chat.'
+        ? 'Past firm threshold. Stage a handoff now, then continue in a fresh chat or compact.'
         : act.stage === 'soft'
-        ? 'Inside soft zone. Finish the current unit of work, then stage a handoff or compact before fresh reading.'
-        : 'Healthy headroom. Stage a handoff anytime if you want a clean checkpoint before a major phase.';
+        ? 'Approaching firm threshold. Finish the current unit of work, then stage a handoff before starting fresh reading.'
+        : 'Healthy headroom. Stage a handoff anytime for a clean checkpoint before a major phase.';
+
+    const pres = act.trajectory?.preserved;
+    const presItems = [];
+    if (pres?.messages) presItems.push(`<span class="pres-item"><strong>${pres.messages}</strong> messages</span>`);
+    if (pres?.files) presItems.push(`<span class="pres-item"><strong>${pres.files}</strong> files</span>`);
+    if (pres?.skills) presItems.push(`<span class="pres-item"><strong>${pres.skills}</strong> skills</span>`);
+    if (hasDraft) presItems.push('<span class="pres-item"><span class="pres-dot"></span><strong>Draft ready</strong></span>');
 
     const evs = (snap.recentEvents || [])
       .filter((e) => !e.conversationId || e.conversationId === act.conversationId)
       .slice(0, 8);
     const fallbackEvs = evs.length ? evs : (snap.recentEvents || []).slice(0, 6);
-
-    const primaryPrepare = act.stage === 'soft' || act.stage === 'firm';
     const disabled = act.isSubagent || busyAction;
 
+    // Context-aware primary CTA: promotes "Continue in fresh chat" once a draft is staged
+    const actionsMarkup = hasDraft
+      ? `
+        <button type="button" class="btn-primary" id="btn-chain" ${disabled ? 'disabled' : ''}>
+          ${ICONS.newChat}<span class="btn-lbl">Continue in fresh chat</span>
+        </button>
+        <button type="button" class="btn-secondary" id="btn-compact" ${disabled ? 'disabled' : ''}>
+          ${ICONS.compact}<span class="btn-lbl">Apply via /compact</span>
+        </button>
+        <button type="button" class="btn-secondary" id="btn-prepare" ${disabled ? 'disabled' : ''}>
+          ${ICONS.handoff}<span class="btn-lbl">Refresh draft</span>
+        </button>
+      `
+      : `
+        <button type="button" class="${act.stage === 'soft' || act.stage === 'firm' ? 'btn-primary' : 'btn-secondary'}" id="btn-prepare" ${disabled ? 'disabled' : ''}>
+          ${ICONS.handoff}<span class="btn-lbl">Stage handoff</span>
+        </button>
+        <button type="button" class="btn-secondary" id="btn-chain" ${disabled ? 'disabled' : ''}>
+          ${ICONS.newChat}<span class="btn-lbl">Transfer to new chat</span>
+        </button>
+        <button type="button" class="btn-secondary" id="btn-compact" ${disabled ? 'disabled' : ''}>
+          ${ICONS.compact}<span class="btn-lbl">Compact</span>
+        </button>
+      `;
+
     $('monitor-root').innerHTML = `
-      <div class="hero">
-        <div class="hero-row">
+      <div class="instrument">
+        <div class="hero-top">
           <div class="hero-figure">
             <span class="hero-num num">${fmtTokens(act.latestTokens)}</span>
             <span class="hero-denom num">/ ${fmtTokens(act.window)}</span>
             <span class="hero-pct num">${act.windowPct}%</span>
           </div>
-          <span class="status-ind">
-            <span class="status-dot ${esc(act.stage)}"></span>
+          <span class="status-chip">
+            <span class="status-dot"></span>
             <span>${esc(stageLabel(act.stage, act.compactions))}</span>
           </span>
         </div>
@@ -340,16 +438,24 @@
 
         <div class="gauge">
           <div class="gauge-track">
-            <div class="gauge-fill-cached ${esc(act.stage)} ${newPct < 0.2 ? 'solo' : ''}" style="width:${cachedPct.toFixed(2)}%"></div>
-            ${newPct >= 0.2 ? `<div class="gauge-fill-new" style="left:${cachedPct.toFixed(2)}%;width:${newPct.toFixed(2)}%"></div>` : ''}
-            <span class="gauge-tick soft" style="left:${softPct}%"></span>
-            <span class="gauge-tick firm" style="left:${firmPct}%"></span>
+            <div class="gauge-zone-soft" style="left:${softPct}%;width:${Math.max(0, firmPct - softPct)}%"></div>
+            <div class="gauge-zone-firm" style="left:${firmPct}%;right:0"></div>
+            <div class="gauge-fill-cached" style="width:${cachedPct.toFixed(2)}%"></div>
+            ${newPct >= 0.15 ? `<div class="gauge-fill-new" style="left:${cachedPct.toFixed(2)}%;width:${newPct.toFixed(2)}%"></div>` : ''}
+            ${totalPct > 0.5 ? `<div class="gauge-cap" style="left:${totalPct.toFixed(2)}%"></div>` : ''}
           </div>
-          <div class="gauge-axis num">
-            <span class="axis-mark left">0</span>
-            <span class="axis-mark soft" style="left:${softPct}%">${fmtTokens(act.softTokens)} soft</span>
-            <span class="axis-mark firm" style="left:${firmPct}%">${fmtTokens(act.firmTokens)} firm</span>
-            <span class="axis-mark right">${fmtTokens(act.window)}</span>
+          <div class="gauge-ruler">
+            ${minorTicks}
+            <span class="ruler-end left">0</span>
+            <div class="ruler-pin soft" style="left:${softPct}%">
+              <span class="ruler-pin-line"></span>
+              <span class="ruler-pin-lbl">${firmPct - softPct < 18 ? fmtTokens(act.softTokens) : `${fmtTokens(act.softTokens)} soft`}</span>
+            </div>
+            <div class="ruler-pin firm" style="left:${firmPct}%">
+              <span class="ruler-pin-line"></span>
+              <span class="ruler-pin-lbl">${firmPct - softPct < 18 ? fmtTokens(act.firmTokens) : `${fmtTokens(act.firmTokens)} firm`}</span>
+            </div>
+            <span class="ruler-end right">${fmtTokens(act.window)}</span>
           </div>
         </div>
 
@@ -358,7 +464,7 @@
 
       <div class="metrics">
         <div class="metric">
-          <div class="m-label">Cache</div>
+          <div class="m-label">Cache hit</div>
           <div class="m-val num">${act.cacheHitPct}%</div>
           <div class="m-sub num">${fmtTokens(act.latestCached)} cached</div>
         </div>
@@ -375,23 +481,22 @@
         <div class="metric">
           <div class="m-label">Compactions</div>
           <div class="m-val num">${act.compactions}</div>
-          <div class="m-sub">${act.hasLatestHandoff ? 'draft staged' : 'no draft'}</div>
+          <div class="m-sub">${hasDraft ? 'draft staged' : 'auto-recover on'}</div>
         </div>
       </div>
 
+      ${
+        presItems.length
+          ? `<div class="preserved-strip">
+              <span>Preserved automatically</span>
+              <div class="preserved-items num">${presItems.join('')}</div>
+            </div>`
+          : ''
+      }
+
       <div class="actions-sec">
         <p class="advice">${esc(advice)}</p>
-        <div class="act-row">
-          <button type="button" class="act-btn ${primaryPrepare ? 'tonal' : ''}" id="btn-prepare" ${disabled ? 'disabled' : ''}>
-            ${ICONS.handoff}<span>Prepare handoff</span>
-          </button>
-          <button type="button" class="act-btn" id="btn-chain" ${disabled ? 'disabled' : ''}>
-            ${act.hasReadyChainSeed ? '<span class="ready-pip"></span>' : ''}${ICONS.newChat}<span>${act.hasReadyChainSeed ? 'Continue in new chat' : 'New chat with record'}</span>
-          </button>
-          <button type="button" class="act-btn" id="btn-compact" ${disabled ? 'disabled' : ''}>
-            ${ICONS.compact}<span>Compact</span>
-          </button>
-        </div>
+        <div class="act-grid">${actionsMarkup}</div>
       </div>
 
       <div class="timeline-sec">
@@ -424,7 +529,7 @@
 
     if (!act || !files.length) {
       $('archives-list').innerHTML =
-        '<div class="empty">No handoff archives saved for this session yet. They appear automatically after compaction or preparing a handoff.</div>';
+        '<div class="empty">No handoff archives saved for this session yet. They appear automatically after compaction or staging a handoff.</div>';
       return;
     }
 
@@ -435,7 +540,7 @@
             (f) => `<div class="flat-row">
               <div class="flat-main">
                 <div class="flat-title mono">${esc(f.name)}</div>
-                <div class="flat-sub num"><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
+                <div class="flat-sub num"><span>${esc(archiveDescription(f.name))}</span><span>·</span><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
               </div>
               <div class="flat-right">
                 <button type="button" class="link-btn" data-preview="${esc(f.name)}">Preview</button>

@@ -7,10 +7,17 @@
   <script src="/preload.js"></script>
   <link rel="stylesheet" href="/styles.css">
 </head>
-<body>
+<body data-stage="healthy">
+  <div class="ambient" aria-hidden="true"></div>
+
   <header class="header">
     <div class="header-row">
-      <h1 id="hdr-title" class="hdr-title">Context Handoff</h1>
+      <div class="hdr-left">
+        <span class="hdr-mark" aria-hidden="true">
+          <svg viewBox="0 0 16 16"><path d="M3.2 10.8a5.4 5.4 0 1 1 9.6 0"/><path d="M8 8.2 11 5.4"/><circle cx="8" cy="8.2" r="1.2" fill="currentColor" stroke="none"/></svg>
+        </span>
+        <h1 id="hdr-title" class="hdr-title">Context Handoff</h1>
+      </div>
       <span id="hdr-live" class="live" role="status" title="Updating live every 2.5s">
         <span class="live-dot" aria-hidden="true"></span>
         <span>Live</span>
@@ -29,7 +36,7 @@
       <span id="other-banner-text">Viewing another session</span>
       <div class="banner-actions">
         <button type="button" class="link-btn" id="btn-switch-tab">Switch to tab</button>
-        <button type="button" class="link-btn" id="btn-back-host">Back to this tab</button>
+        <button type="button" class="link-btn" id="btn-back-host">This tab</button>
       </div>
     </div>
 
@@ -39,10 +46,10 @@
     <section id="tab-monitor" class="tab-body active" role="tabpanel">
       <div id="monitor-root">
         <div class="skel-wrap">
-          <div class="skel" style="width:38%;height:34px"></div>
-          <div class="skel" style="width:65%;height:12px;margin-top:10px"></div>
-          <div class="skel" style="width:100%;height:6px;margin-top:20px"></div>
-          <div class="skel" style="width:100%;height:108px;margin-top:18px"></div>
+          <div class="skel" style="width:42%;height:40px"></div>
+          <div class="skel" style="width:68%;height:12px;margin-top:10px"></div>
+          <div class="skel" style="width:100%;height:10px;margin-top:22px"></div>
+          <div class="skel" style="width:100%;height:126px;margin-top:20px"></div>
         </div>
       </div>
     </section>
@@ -105,12 +112,12 @@
         </div>
       </div>
 
-      <div class="sec-kicker" style="margin-top:24px">Automation</div>
+      <div class="sec-kicker" style="margin-top:26px">Automation</div>
       <div class="set-list">
         <label class="set-row clickable">
           <div class="set-copy">
             <div class="set-label">Auto-continue after compaction</div>
-            <div class="set-desc">Immediately confirm compaction and resume active work so /compact never leaves a blank dead turn.</div>
+            <div class="set-desc">Confirm compaction and resume active work automatically so /compact never leaves a blank turn.</div>
           </div>
           <span class="switch">
             <input id="cfg-autocont" type="checkbox">
@@ -131,8 +138,8 @@
       </div>
 
       <div class="set-footer">
-        <span class="set-note">Saved to Antigravity's plugin data directory — survives plugin updates.</span>
-        <button type="button" class="act-btn tonal" id="btn-save-cfg">Save changes</button>
+        <span class="set-note">Persisted to Antigravity's plugin data folder — survives updates.</span>
+        <button type="button" class="btn-primary" id="btn-save-cfg"><span>Save changes</span></button>
       </div>
     </section>
   </main>
