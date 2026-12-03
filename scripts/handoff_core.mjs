@@ -1395,6 +1395,45 @@ function firstUserPreview(transcriptPath) {
   return '';
 }
 
+function readChainMeta(transcriptPath, brainDir) {
+  let rootConversationId = '';
+  let sourceConversationId = '';
+  let handoffNum = 0;
+  for (const line of readHeadLines(transcriptPath, 32_768)) {
+    if (!line.trim()) continue;
+    let d;
+    try {
+      d = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (d.type === 'USER_INPUT' && d.source === 'USER_EXPLICIT') {
+      const txt = extractUserText(String(d.content || ''));
+      if (!txt) continue;
+      const rm = /Root conversation:\s*`([^`]+)`\s*\|\s*Source:\s*`([^`]+)`/i.exec(txt);
+      if (rm) {
+        rootConversationId = rm[1].trim();
+        sourceConversationId = rm[2].trim();
+      }
+      const hm = /Handoff #(\d+)/i.exec(txt);
+      if (hm) handoffNum = Number(hm[1]) || 0;
+      break;
+    }
+  }
+  if (!rootConversationId && brainDir) {
+    try {
+      const lp = join(brainDir, 'handoff-lineage.json');
+      if (existsSync(lp)) {
+        const ld = JSON.parse(readFileSync(lp, 'utf-8'));
+        if (ld?.rootConversationId) rootConversationId = String(ld.rootConversationId);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return { rootConversationId, sourceConversationId, handoffNum };
+}
+
 const seriesCache = new Map();
 
 /**
@@ -1547,11 +1586,16 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
     else if (cur >= soft) stage = 'soft';
     else if (compactions > 0 && cur < Math.max(Math.floor(soft / 2), 120_000)) stage = 'compacted';
 
+    const chainMeta = readChainMeta(tp, brainDir);
+
     base = {
       conversationId: convId,
       shortId: convId.slice(0, 8),
       title: firstUserPreview(tp) || `Session ${convId.slice(0, 8)}`,
       isSubagent: Boolean(isSub),
+      rootConversationId: chainMeta.rootConversationId,
+      sourceConversationId: chainMeta.sourceConversationId,
+      handoffNum: chainMeta.handoffNum,
       model,
       latestTokens: cur,
       latestInput: inp,

@@ -692,11 +692,109 @@
     });
   }
 
+  const chainExpanded = new Map();
+
+  function groupSessionChains(sessions) {
+    const byId = new Map(sessions.map((s) => [s.conversationId, s]));
+    const parent = new Map(sessions.map((s) => [s.conversationId, s.conversationId]));
+    const find = (id) => {
+      let cur = id;
+      while (parent.get(cur) !== cur) {
+        parent.set(cur, parent.get(parent.get(cur)));
+        cur = parent.get(cur);
+      }
+      return cur;
+    };
+    const union = (a, b) => {
+      if (!a || !b || !parent.has(a) || !parent.has(b)) return;
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent.set(rb, ra);
+    };
+
+    const byGroup = new Map();
+    for (const s of sessions) {
+      if (s.conversationGroupId) {
+        if (byGroup.has(s.conversationGroupId)) {
+          union(byGroup.get(s.conversationGroupId), s.conversationId);
+        } else {
+          byGroup.set(s.conversationGroupId, s.conversationId);
+        }
+      }
+      if (s.rootConversationId && byId.has(s.rootConversationId)) {
+        union(s.rootConversationId, s.conversationId);
+      }
+      if (s.sourceConversationId && byId.has(s.sourceConversationId)) {
+        union(s.sourceConversationId, s.conversationId);
+      }
+    }
+
+    const buckets = new Map();
+    for (const s of sessions) {
+      const root = find(s.conversationId);
+      if (!buckets.has(root)) buckets.set(root, []);
+      buckets.get(root).push(s);
+    }
+
+    const groups = [];
+    for (const [key, list] of buckets.entries()) {
+      list.sort((a, b) => {
+        if (Boolean(a.archived) !== Boolean(b.archived)) return a.archived ? 1 : -1;
+        const ha = Number(a.handoffNum || 0);
+        const hb = Number(b.handoffNum || 0);
+        if (ha !== hb) return hb - ha;
+        return Number(b.updatedEpoch || 0) - Number(a.updatedEpoch || 0);
+      });
+      groups.push({ key, head: list[0], children: list.slice(1), all: list });
+    }
+    groups.sort((a, b) => Number(b.head.updatedEpoch || 0) - Number(a.head.updatedEpoch || 0));
+    return groups;
+  }
+
+  function renderSessionRow(s, { curId, isChild = false, chainMeta = null }) {
+    const isHost = hostConvId && s.conversationId === hostConvId;
+    const isSel = s.conversationId === curId;
+    const pct = Math.min(100, Math.max(2, s.windowPct));
+    const hopLabel = isChild
+      ? Number(s.handoffNum || 0) > 0
+        ? `Handoff #${s.handoffNum}`
+        : 'Original'
+      : '';
+    const titleHtml = isChild
+      ? `${s.runState === 'running' ? SPINNER : ''}<span class="t" title="${esc(s.title)}">${esc(hopLabel)}</span>${s.archived ? '<span class="tag-arch">Archived</span>' : ''}`
+      : `${s.runState === 'running' ? SPINNER : ''}<span class="t" title="${esc(s.title)}">${esc(s.title)}</span>`;
+
+    const toggleHtml = chainMeta
+      ? `<button type="button" class="chain-toggle ${chainMeta.expanded ? 'is-open' : ''}" data-toggle-chain="${esc(chainMeta.key)}" aria-expanded="${chainMeta.expanded ? 'true' : 'false'}">
+          <span>${chainMeta.count} hops</span>
+          <svg class="chain-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg>
+        </button>`
+      : '';
+
+    return `<div class="flat-row interactive ${isChild ? 'is-child' : ''} ${isSel ? 'is-selected' : ''} ${s.archived ? 'is-archived' : ''}" data-select-conv="${esc(s.conversationId)}">
+      <div class="flat-main">
+        <div class="flat-title">${titleHtml}</div>
+        <div class="flat-sub num">
+          <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
+          <span>·</span>
+          <span>${fmtAgo(s.updatedAt)}</span>
+          ${isHost ? '<span class="tag-here">This tab</span>' : ''}
+          ${toggleHtml}
+        </div>
+      </div>
+      <div class="flat-right">
+        <span class="sess-bar-wrap"><span class="sess-bar-fill ${esc(s.stage)}" style="width:${pct}%"></span></span>
+        ${!isHost ? `<button type="button" class="link-btn" data-jump-conv="${esc(s.conversationId)}">Open</button>` : ''}
+      </div>
+    </div>`;
+  }
+
   function renderSessions(snap) {
     const sessions = snap.sessions || [];
-    $('cnt-sessions').textContent = sessions.length ? String(sessions.length) : '';
+    const groups = groupSessionChains(sessions);
+    $('cnt-sessions').textContent = groups.length ? String(groups.length) : '';
 
-    if (!sessions.length) {
+    if (!groups.length) {
       $('sessions-list').innerHTML = '<div class="empty">No active sessions found.</div>';
       return;
     }
@@ -704,34 +802,42 @@
     const curId = snap.active?.conversationId || selectedConvId;
     $('sessions-list').innerHTML = `
       <div class="flat-list">
-        ${sessions
-          .map((s) => {
-            const isHost = hostConvId && s.conversationId === hostConvId;
-            const isSel = s.conversationId === curId;
-            const pct = Math.min(100, Math.max(2, s.windowPct));
-            return `<div class="flat-row interactive ${isSel ? 'is-selected' : ''}" data-select-conv="${esc(s.conversationId)}">
-              <div class="flat-main">
-                <div class="flat-title">${s.runState === 'running' ? SPINNER : ''}<span class="t" title="${esc(s.title)}">${esc(s.title)}</span></div>
-                <div class="flat-sub num">
-                  <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
-                  <span>·</span>
-                  <span>${fmtAgo(s.updatedAt)}</span>
-                  ${isHost ? '<span class="tag-here">This tab</span>' : ''}
-                </div>
-              </div>
-              <div class="flat-right">
-                <span class="sess-bar-wrap"><span class="sess-bar-fill ${esc(s.stage)}" style="width:${pct}%"></span></span>
-                ${!isHost ? `<button type="button" class="link-btn" data-jump-conv="${esc(s.conversationId)}">Open</button>` : ''}
-              </div>
-            </div>`;
+        ${groups
+          .map((g) => {
+            if (!g.children.length) {
+              return renderSessionRow(g.head, { curId });
+            }
+            const containsActive = g.all.some(
+              (s) => s.conversationId === curId || (hostConvId && s.conversationId === hostConvId),
+            );
+            const expanded = chainExpanded.has(g.key) ? chainExpanded.get(g.key) : containsActive;
+            const headHtml = renderSessionRow(g.head, {
+              curId,
+              chainMeta: { key: g.key, count: g.all.length, expanded },
+            });
+            const childrenHtml = expanded
+              ? `<div class="chain-children">${g.children.map((c) => renderSessionRow(c, { curId, isChild: true })).join('')}</div>`
+              : '';
+            return `<div class="session-chain">${headHtml}${childrenHtml}</div>`;
           })
           .join('')}
       </div>
     `;
 
+    document.querySelectorAll('[data-toggle-chain]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const key = btn.getAttribute('data-toggle-chain');
+        if (!key) return;
+        const cur = btn.classList.contains('is-open');
+        chainExpanded.set(key, !cur);
+        renderSessions(lastSnapshot);
+      });
+    });
+
     document.querySelectorAll('[data-select-conv]').forEach((row) => {
       row.addEventListener('click', (e) => {
-        if (e.target.closest('[data-jump-conv]')) return;
+        if (e.target.closest('[data-jump-conv]') || e.target.closest('[data-toggle-chain]')) return;
         const cid = row.getAttribute('data-select-conv');
         if (!cid) return;
         selectedConvId = cid;

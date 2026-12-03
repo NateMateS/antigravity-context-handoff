@@ -59,6 +59,9 @@ function indexEntryFrom(conv) {
     title: titleRaw || (summary ? core.clipAtWord(summary, 64) : ''),
     runState: state.replace(/^RUN_STATE_/, '').toLowerCase(), // idle | running | cancelling
     projectId: String(conv?.metadata?.projectId || ''),
+    archived: Boolean(conv?.annotations?.archived),
+    conversationGroupId: String(conv?.annotations?.conversationGroupId || ''),
+    fetchedAt: Date.now(),
   };
 }
 
@@ -66,7 +69,7 @@ async function refreshConvIndex() {
   if (Date.now() - convIndexAt < INDEX_TTL_MS) return;
   if (convIndexInflight) return convIndexInflight;
   convIndexInflight = (async () => {
-    const list = await lsCall('ListConversations', { pageSize: 100 });
+    const list = await lsCall('ListConversations', { pageSize: 100, includeArchived: true });
     if (list?.conversations) {
       for (const c of list.conversations) {
         if (c?.id) convIndex.set(c.id, indexEntryFrom(c));
@@ -82,11 +85,15 @@ async function refreshConvIndex() {
 async function enrichWithConversationInfo(snapshot) {
   await refreshConvIndex();
   const ids = [snapshot.active?.conversationId, ...(snapshot.sessions || []).map((s) => s.conversationId)].filter(Boolean);
-  // Conversations missing from the (top-100, non-archived) list get a direct lookup, once
+  const now = Date.now();
+  // Conversations missing from top-100 (or stale while previously running) get a direct lookup
   for (const id of new Set(ids)) {
-    if (!convIndex.has(id)) {
+    const existing = convIndex.get(id);
+    const stale = !existing || (now - (existing.fetchedAt || 0) > INDEX_TTL_MS * 3);
+    if (stale) {
       const conv = await lsCall('GetConversation', { conversationId: id });
-      if (conv?.id) convIndex.set(id, indexEntryFrom(conv));
+      const c = conv?.conversation || conv;
+      if (c?.id) convIndex.set(id, indexEntryFrom(c));
     }
   }
   const apply = (s) => {
@@ -96,8 +103,12 @@ async function enrichWithConversationInfo(snapshot) {
       if (info.title) s.title = info.title;
       s.runState = info.runState || 'idle';
       s.projectId = info.projectId || '';
+      s.archived = Boolean(info.archived);
+      s.conversationGroupId = info.conversationGroupId || '';
     } else {
       s.runState = 'unknown';
+      s.archived = false;
+      s.conversationGroupId = '';
     }
   };
   apply(snapshot.active);
@@ -145,7 +156,9 @@ function computeEtag(snapshot) {
           (act.handoffFiles || []).map((f) => `${f.name}:${f.bytes}:${f.updatedAt}`),
         ]
       : null,
-    sessions: (snapshot.sessions || []).map((s) => `${s.conversationId}:${s.title}:${s.runState}:${s.latestTokens}:${s.stage}`),
+    sessions: (snapshot.sessions || []).map(
+      (s) => `${s.conversationId}:${s.title}:${s.runState}:${s.archived ? 1 : 0}:${s.conversationGroupId || ''}:${s.rootConversationId || ''}:${s.handoffNum || 0}:${s.latestTokens}:${s.stage}`,
+    ),
     events: (snapshot.recentEvents || []).slice(0, 12).map((e) => `${e.ts}:${e.event}`),
     config: snapshot.config,
   });
@@ -212,7 +225,7 @@ export function createMonitorHandlers() {
       if (!sourceId || !targetId) return { ok: false };
       try {
         const cfg = core.loadConfig();
-        const src = await callConversationService('GetConversation', { conversationId: sourceId });
+        const src = await lsCall('GetConversation', { conversationId: sourceId });
         const conv = src?.conversation || src || {};
         const existing = conv?.annotations?.conversationGroupId || '';
         const srcTitle = String(conv?.annotations?.title || '').trim();
@@ -224,9 +237,10 @@ export function createMonitorHandlers() {
           ? { conversationGroupId: groupId, title: srcTitle }
           : { conversationGroupId: groupId };
         await Promise.allSettled([
-          callConversationService('UpdateConversation', { conversationId: sourceId, annotations: srcAnn }),
-          callConversationService('UpdateConversation', { conversationId: targetId, annotations: tgtAnn }),
+          lsCall('UpdateConversation', { conversationId: sourceId, annotations: srcAnn }),
+          lsCall('UpdateConversation', { conversationId: targetId, annotations: tgtAnn }),
         ]);
+        convIndexAt = 0;
         return { ok: true, groupId, archived: Boolean(cfg.archiveSourceOnHandoff) };
       } catch {
         return { ok: false };
