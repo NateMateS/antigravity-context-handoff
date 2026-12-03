@@ -1433,22 +1433,69 @@ button { cursor: pointer; }
   overflow: hidden;
 }
 
+/* Prevent initial flash of Monitor tab when restoring Chain/Archives/Settings on reload */
+html[data-init-tab="archives"] #tab-monitor,
+html[data-init-tab="sessions"] #tab-monitor,
+html[data-init-tab="settings"] #tab-monitor { display: none; }
+
 .search-group-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  width: 100%;
-  padding: 7px 10px;
-  border: 0;
+  padding: 5px 10px;
   border-bottom: 1px solid var(--line);
+}
+
+.sg-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 2px 0;
+  border: 0;
   background: transparent;
   color: var(--fg);
   font-size: 12px;
   font-weight: 500;
   text-align: left;
 }
-.search-group-head:hover { background: var(--fill); }
+.sg-toggle:hover { opacity: 0.85; }
+
+.sg-chev {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  fill: none;
+  stroke: var(--fg-muted);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 120ms ease;
+}
+.sg-chev.is-collapsed { transform: rotate(-90deg); }
+
+.sg-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.search-more {
+  width: 100%;
+  padding: 6px 10px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: left;
+  transition: background-color 100ms ease, color 100ms ease;
+}
+.search-more:hover { background: var(--fill); color: var(--fg); }
 
 .sg-title {
   display: inline-flex;

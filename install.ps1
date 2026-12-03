@@ -43,6 +43,6 @@ foreach ($dir in @("scripts", "skills", "sidecars", "assets")) {
 }
 
 Write-Host ""
-Write-Host "Installed Context Handoff v2.12.0 to: $TargetDir"
+Write-Host "Installed Context Handoff v2.13.0 to: $TargetDir"
 Write-Host "User threshold overrides live in Antigravity's PLUGIN_DATA/config.json and survive updates."
 Write-Host "Reopen [Context Handoff](sidecar://context-handoff/monitor/) to load updated UI assets."

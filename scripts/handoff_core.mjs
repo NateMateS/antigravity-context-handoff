@@ -1909,7 +1909,10 @@ export function findHopSubagents(transcriptPath) {
   return out;
 }
 
-export function searchChainTranscripts(hops, { query = '', includeSubagents = true, caseSensitive = false, maxResults = 60 } = {}) {
+export function searchChainTranscripts(
+  hops,
+  { query = '', includeSubagents = true, caseSensitive = false, maxPerConv = 25, maxResults = 200 } = {},
+) {
   const q = String(query || '').trim();
   const empty = { query: q, totalMatches: 0, truncated: false, hopCount: hops.length, subagentCount: 0, groups: [] };
   if (!q || q.length < 2) return empty;
@@ -1964,13 +1967,10 @@ export function searchChainTranscripts(hops, { query = '', includeSubagents = tr
     if (!existsSync(tp)) continue;
 
     const matches = [];
+    let groupTotal = 0;
     let skippedFirstSeed = false;
     try {
       for (const line of readFileSync(tp, 'utf-8').split(/\r?\n/)) {
-        if (totalMatches >= maxResults) {
-          truncated = true;
-          break;
-        }
         if (!line.trim()) continue;
         let d;
         try {
@@ -1983,7 +1983,6 @@ export function searchChainTranscripts(hops, { query = '', includeSubagents = tr
         if (d.type === 'USER_INPUT' && d.source === 'USER_EXPLICIT') {
           role = 'user';
           text = extractUserText(String(d.content || ''));
-          // Skip duplicated handoff wrapper payload on hop entry so results point to original messages
           if (!skippedFirstSeed && text.includes('<!-- handoff-lineage:')) {
             skippedFirstSeed = true;
             continue;
@@ -1999,17 +1998,22 @@ export function searchChainTranscripts(hops, { query = '', includeSubagents = tr
         const hay = caseSensitive ? text : text.toLowerCase();
         let pos = 0;
         let perMsg = 0;
-        while (perMsg < 3 && totalMatches < maxResults) {
+        while (perMsg < 3) {
           const idx = hay.indexOf(needle, pos);
           if (idx === -1) break;
-          const start = Math.max(0, idx - 54);
-          const end = Math.min(text.length, idx + q.length + 78);
-          const clean = (s) => s.replace(/\s+/g, ' ');
-          const before = (start > 0 ? '…' : '') + clean(text.slice(start, idx));
-          const match = clean(text.slice(idx, idx + q.length));
-          const after = clean(text.slice(idx + q.length, end)) + (end < text.length ? '…' : '');
-          matches.push({ role, step: Number(d.step_index ?? 0), before, match, after });
-          totalMatches += 1;
+          groupTotal += 1;
+          if (matches.length < maxPerConv && totalMatches < maxResults) {
+            const start = Math.max(0, idx - 54);
+            const end = Math.min(text.length, idx + q.length + 78);
+            const clean = (s) => s.replace(/\s+/g, ' ');
+            const before = (start > 0 ? '…' : '') + clean(text.slice(start, idx));
+            const match = clean(text.slice(idx, idx + q.length));
+            const after = clean(text.slice(idx + q.length, end)) + (end < text.length ? '…' : '');
+            matches.push({ role, step: Number(d.step_index ?? 0), before, match, after });
+            totalMatches += 1;
+          } else {
+            truncated = true;
+          }
           perMsg += 1;
           pos = idx + q.length;
         }
@@ -2023,6 +2027,7 @@ export function searchChainTranscripts(hops, { query = '', includeSubagents = tr
         hopLabel: tgt.hopLabel,
         isSubagent: tgt.isSubagent,
         parentHopLabel: tgt.parentHopLabel,
+        totalInConv: groupTotal,
         matches,
       });
     }

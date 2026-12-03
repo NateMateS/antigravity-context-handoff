@@ -5,6 +5,12 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Context Handoff</title>
   <script src="/preload.js"></script>
+  <script>
+    try {
+      var _p = new URLSearchParams(location.search).get('tab') || localStorage.getItem('ch.activeTab') || 'monitor';
+      document.documentElement.dataset.initTab = _p;
+    } catch (e) {}
+  </script>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body data-stage="healthy">

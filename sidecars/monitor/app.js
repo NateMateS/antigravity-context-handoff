@@ -18,15 +18,19 @@
     '<svg class="run-spin" viewBox="0 0 12 12" aria-hidden="true"><circle class="track" cx="6" cy="6" r="4.6"/><path d="M6 1.4a4.6 4.6 0 0 1 4.6 4.6"/></svg>';
 
   // Silent when idle; spinner + "Working" only while the agent runs; amber when the link drops.
+  let lastRunStateKey = '';
   function renderRunState(runState, offline) {
     const el = $('run-state');
     if (!el) return;
-    if (offline) {
+    const key = offline ? 'offline' : runState === 'cancelling' ? 'cancelling' : runState === 'running' ? 'running' : 'idle';
+    if (key === lastRunStateKey) return;
+    lastRunStateKey = key;
+    if (key === 'offline') {
       el.className = 'run offline';
       el.innerHTML = `${SPINNER}<span>Reconnecting</span>`;
-    } else if (runState === 'running' || runState === 'cancelling') {
+    } else if (key === 'running' || key === 'cancelling') {
       el.className = 'run';
-      el.innerHTML = `${SPINNER}<span>${runState === 'cancelling' ? 'Stopping' : 'Working'}</span>`;
+      el.innerHTML = `${SPINNER}<span>${key === 'cancelling' ? 'Stopping' : 'Working'}</span>`;
     } else {
       el.className = 'run hidden';
       el.innerHTML = '';
@@ -766,6 +770,7 @@
   }
 
   const subagentsOpen = new Set();
+  let lastChainSig = '';
 
   function renderSessions(snap) {
     const sessions = snap.sessions || [];
@@ -775,9 +780,21 @@
     $('cnt-sessions').textContent = chain.length > 1 ? String(chain.length) : '';
 
     if (!chain.length) {
-      $('sessions-list').innerHTML = '<div class="empty">No handoff lineage recorded for this conversation yet.</div>';
+      if (lastChainSig !== 'empty') {
+        lastChainSig = 'empty';
+        $('sessions-list').innerHTML = '<div class="empty">No handoff lineage recorded for this conversation yet.</div>';
+      }
       return;
     }
+
+    const sig = chain
+      .map(
+        (s) =>
+          `${s.conversationId}:${s.runState}:${s.archived ? 1 : 0}:${s.latestTokens}:${s.stage}:${fmtAgo(s.updatedAt)}:${(s.subagents || []).length}:${s.conversationId === curId ? 1 : 0}`,
+      )
+      .join('|');
+    if (sig === lastChainSig) return;
+    lastChainSig = sig;
 
     const byId = new Map(chain.map((s) => [s.conversationId, s]));
     const childCountBySource = new Map();
@@ -810,17 +827,17 @@
             const subsPill = subs.length
               ? `<button type="button" class="sub-toggle ${subsExpanded ? 'is-open' : ''}" data-toggle-subs="${esc(s.conversationId)}" aria-expanded="${subsExpanded ? 'true' : 'false'}">${subs.length} ${subs.length === 1 ? 'subagent' : 'subagents'}</button>`
               : '';
-            const subsHtml =
-              subs.length && subsExpanded
-                ? `<div class="sub-list">${subs
-                    .map(
-                      (sa) => `<button type="button" class="sub-row" data-jump-conv="${esc(sa.conversationId)}" title="Open subagent conversation">
-                        <span class="sub-role">${esc(sa.role)}</span>
-                        <span class="sub-id num">${esc(sa.shortId)}</span>
-                      </button>`,
-                    )
-                    .join('')}</div>`
-                : '';
+            // Always render sub-list in DOM and toggle `.hidden` in-place — zero DOM teardown or spinner flicker!
+            const subsHtml = subs.length
+              ? `<div class="sub-list ${subsExpanded ? '' : 'hidden'}" data-subs-for="${esc(s.conversationId)}">${subs
+                  .map(
+                    (sa) => `<button type="button" class="sub-row" data-jump-conv="${esc(sa.conversationId)}" title="Open subagent conversation">
+                      <span class="sub-role">${esc(sa.role)}</span>
+                      <span class="sub-id num">${esc(sa.shortId)}</span>
+                    </button>`,
+                  )
+                  .join('')}</div>`
+              : '';
             return `<div class="chain-item ${isLast ? 'is-last' : ''}">
               <div class="chain-rail" aria-hidden="true">
                 <span class="chain-node ${nodeCls}"></span>
@@ -861,7 +878,6 @@
       }
     `;
 
-    // Primary click: switch directly to that chat (or return to this tab if already here)
     document.querySelectorAll('[data-open-conv]').forEach((row) => {
       row.addEventListener('click', (e) => {
         if (e.target.closest('[data-inspect-conv]') || e.target.closest('[data-toggle-subs]')) return;
@@ -881,7 +897,6 @@
       });
     });
 
-    // Secondary action: inspect hop telemetry/archives without switching chats
     document.querySelectorAll('[data-inspect-conv]').forEach((btn) => {
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -900,9 +915,13 @@
         e.stopPropagation();
         const cid = btn.getAttribute('data-toggle-subs');
         if (!cid) return;
-        if (subagentsOpen.has(cid)) subagentsOpen.delete(cid);
-        else subagentsOpen.add(cid);
-        renderSessions(lastSnapshot);
+        const open = !subagentsOpen.has(cid);
+        if (open) subagentsOpen.add(cid);
+        else subagentsOpen.delete(cid);
+        btn.classList.toggle('is-open', open);
+        btn.setAttribute('aria-expanded', String(open));
+        const listEl = document.querySelector(`[data-subs-for="${CSS.escape(cid)}"]`);
+        if (listEl) listEl.classList.toggle('hidden', !open);
       });
     });
 
@@ -919,6 +938,10 @@
   let searchSeq = 0;
   let searchCaseSensitive = false;
   let searchIncludeSubagents = true;
+  let lastSearchData = null;
+  const searchExpandedGroups = new Set();
+  const searchCollapsedGroups = new Set();
+  const DEFAULT_HITS_PER_GROUP = 3;
 
   function renderSearchResults(data) {
     const box = $('chain-search-results');
@@ -926,6 +949,7 @@
     if (!box || !list) return;
     const q = ($('chain-search-input')?.value || '').trim();
     if (!q) {
+      lastSearchData = null;
       box.classList.add('hidden');
       box.innerHTML = '';
       list.classList.remove('hidden');
@@ -941,28 +965,42 @@
       box.innerHTML = '<div class="search-meta">Searching…</div>';
       return;
     }
+    lastSearchData = data;
     if (!data.totalMatches) {
       const scope = `${data.hopCount} ${data.hopCount === 1 ? 'hop' : 'hops'}${searchIncludeSubagents && data.subagentCount ? ` + ${data.subagentCount} subagents` : ''}`;
       box.innerHTML = `<div class="search-meta">No matches for “${esc(data.query)}” across ${scope}.</div>`;
       return;
     }
-    const summary = `${data.totalMatches}${data.truncated ? '+' : ''} ${data.totalMatches === 1 ? 'match' : 'matches'} across ${data.groups.length} ${data.groups.length === 1 ? 'conversation' : 'conversations'}`;
+    const grandTotal = data.groups.reduce((acc, g) => acc + Number(g.totalInConv || g.matches.length), 0);
+    const summary = `${grandTotal} ${grandTotal === 1 ? 'match' : 'matches'} across ${data.groups.length} ${data.groups.length === 1 ? 'conversation' : 'conversations'}`;
     box.innerHTML = `
       <div class="search-meta num">${esc(summary)}</div>
       <div class="search-groups">
         ${data.groups
-          .map(
-            (g) => `<div class="search-group">
-              <button type="button" class="search-group-head" data-search-open="${esc(g.conversationId)}" title="Open this conversation">
-                <span class="sg-title">
-                  ${g.isSubagent ? '<span class="tag-arch">Subagent</span>' : ''}
-                  <span>${esc(g.hopLabel)}</span>
-                  ${g.isSubagent && g.parentHopLabel ? `<span class="sg-parent">in ${esc(g.parentHopLabel)}</span>` : ''}
-                </span>
-                <span class="sg-count num">${g.matches.length}</span>
-              </button>
-              <div class="search-hits">
-                ${g.matches
+          .map((g) => {
+            const isCollapsed = searchCollapsedGroups.has(g.conversationId);
+            const isExpanded = searchExpandedGroups.has(g.conversationId);
+            const shown = isExpanded ? g.matches : g.matches.slice(0, DEFAULT_HITS_PER_GROUP);
+            const hiddenCount = g.matches.length - shown.length;
+            const totalInConv = Number(g.totalInConv || g.matches.length);
+            const moreThanLoaded = Math.max(0, totalInConv - g.matches.length);
+            return `<div class="search-group">
+              <div class="search-group-head">
+                <button type="button" class="sg-toggle" data-sg-collapse="${esc(g.conversationId)}" aria-expanded="${!isCollapsed}">
+                  <svg class="sg-chev ${isCollapsed ? 'is-collapsed' : ''}" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg>
+                  <span class="sg-title">
+                    ${g.isSubagent ? '<span class="tag-arch">Subagent</span>' : ''}
+                    <span>${esc(g.hopLabel)}</span>
+                    ${g.isSubagent && g.parentHopLabel ? `<span class="sg-parent">in ${esc(g.parentHopLabel)}</span>` : ''}
+                  </span>
+                </button>
+                <div class="sg-right">
+                  <span class="sg-count num">${totalInConv}</span>
+                  <button type="button" class="link-btn link-muted" data-search-open="${esc(g.conversationId)}">Open</button>
+                </div>
+              </div>
+              <div class="search-hits ${isCollapsed ? 'hidden' : ''}" data-sg-hits="${esc(g.conversationId)}">
+                ${shown
                   .map(
                     (m) => `<button type="button" class="search-hit" data-search-open="${esc(g.conversationId)}">
                       <span class="hit-role">${m.role === 'user' ? 'You' : 'AI'}</span>
@@ -970,9 +1008,16 @@
                     </button>`,
                   )
                   .join('')}
+                ${
+                  hiddenCount > 0
+                    ? `<button type="button" class="search-more" data-sg-more="${esc(g.conversationId)}">Show ${hiddenCount} more${moreThanLoaded ? ` (${totalInConv} total)` : ''}</button>`
+                    : isExpanded && g.matches.length > DEFAULT_HITS_PER_GROUP
+                    ? `<button type="button" class="search-more" data-sg-less="${esc(g.conversationId)}">Show fewer</button>`
+                    : ''
+                }
               </div>
-            </div>`,
-          )
+            </div>`;
+          })
           .join('')}
       </div>
     `;
@@ -980,6 +1025,34 @@
       el.addEventListener('click', () => {
         const cid = el.getAttribute('data-search-open');
         if (cid && sc?.ui?.toggleConversation) sc.ui.toggleConversation(cid);
+      });
+    });
+    box.querySelectorAll('[data-sg-collapse]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-sg-collapse');
+        if (!cid) return;
+        const collapsed = !searchCollapsedGroups.has(cid);
+        if (collapsed) searchCollapsedGroups.add(cid);
+        else searchCollapsedGroups.delete(cid);
+        btn.setAttribute('aria-expanded', String(!collapsed));
+        btn.querySelector('.sg-chev')?.classList.toggle('is-collapsed', collapsed);
+        box.querySelector(`[data-sg-hits="${CSS.escape(cid)}"]`)?.classList.toggle('hidden', collapsed);
+      });
+    });
+    box.querySelectorAll('[data-sg-more]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-sg-more');
+        if (!cid) return;
+        searchExpandedGroups.add(cid);
+        if (lastSearchData) renderSearchResults(lastSearchData);
+      });
+    });
+    box.querySelectorAll('[data-sg-less]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-sg-less');
+        if (!cid) return;
+        searchExpandedGroups.delete(cid);
+        if (lastSearchData) renderSearchResults(lastSearchData);
       });
     });
   }
@@ -1016,6 +1089,8 @@
   function scheduleChainSearch() {
     const q = ($('chain-search-input')?.value || '').trim();
     $('btn-search-clear')?.classList.toggle('hidden', !q);
+    searchExpandedGroups.clear();
+    searchCollapsedGroups.clear();
     clearTimeout(searchTimer);
     if (!q) {
       searchSeq += 1;
@@ -1164,6 +1239,7 @@
 
   function switchTab(name, { persist = true } = {}) {
     activeTab = name;
+    delete document.documentElement.dataset.initTab;
     if (persist) {
       try {
         localStorage.setItem('ch.activeTab', name);
