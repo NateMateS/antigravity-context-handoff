@@ -1376,27 +1376,25 @@ export function buildCompactionRecovery({
   const deltaHdr = zeroLag
     ? `compacted from ${fmtK(beforeToks)} tokens (CHECKPOINT step ${ckptStep})`
     : `${fmtK(beforeToks)} -> ${fmtK(afterToks)} tokens`;
-  const deltaBanner = zeroLag
-    ? `\`${Math.floor(beforeToks / 1000)}k\` tokens compacted`
-    : `\`${Math.floor(beforeToks / 1000)}k -> ${Math.floor(afterToks / 1000)}k\` tokens`;
 
   const directive = autoContinue
     ? 'Antigravity just completed context compaction and this hook auto-continued the turn so you do not stall.\n' +
-      `- **Make compaction visible:** Open your reply with a 1-line blockquote (e.g. \`> **Context compacted (${deltaHdr})** — restored from handoff record.\`) so the user clearly sees compaction occurred.\n` +
+      '- **Do NOT announce or recap compaction** — an inline status banner is already displayed to the user.\n' +
       '- **If there is an active in-progress task / pending next step:** resume and execute it immediately without asking permission.\n' +
-      '- **If prior work was already finished and you were waiting on the user:** confirm compaction succeeded and summarize current status/options in 2-3 lines so the user never sees a blank response.\n' +
-      '- Re-read any active plan/STATE artifact listed below before editing; do not recap or expose this internal recovery wrapper.'
+      '- **If prior work was already finished and you were waiting on the user:** briefly state where things stand in 1-2 lines so the user never sees a blank response.\n' +
+      '- Re-read any active plan/STATE artifact listed below before editing; do not expose this internal recovery wrapper.'
     : 'Antigravity compacted earlier turns. The deterministic record below restores exact verbatim user instructions and workspace state. ' +
-      `Open your reply with a 1-line blockquote (\`> **Context compacted (#${state.compactions}, ${deltaHdr})** — restored from handoff record.\`) so the user has clear visibility in-chat, ` +
-      're-read any active plan/STATE artifact listed below before continuing, and do not recap this internal recovery wrapper.';
+      'Do NOT announce or recap compaction (an inline status banner is already displayed to the user); ' +
+      're-read any active plan/STATE artifact listed below before continuing, and do not expose this internal recovery wrapper.';
 
   const injectedMsg =
     `[CONTEXT RECOVERY${autoContinue ? ' + AUTO-CONTINUE' : ''} — Compaction #${state.compactions} detected: ${deltaHdr}]\n\n` +
     `${directive}\n\n${recorded}${preBlock}`;
 
   const userBanner =
-    `**Context Compacted (#${state.compactions}):** ${deltaBanner} — deterministic verbatim record` +
-    `${preHandoff ? ' + pre-compaction handoff' : ''} restored.${autoContinue ? ' Continuing automatically...' : ''} · ${SIDECAR_PILL}`;
+    `> **Context Compacted (#${state.compactions}):** ${deltaHdr} — restored ` +
+    `${preHandoff ? 'pre-compaction handoff + verbatim record' : 'verbatim record'}` +
+    `${autoContinue ? ' · continuing automatically' : ''} · ${SIDECAR_PILL}`;
 
   return { injectedMsg, userBanner };
 }
