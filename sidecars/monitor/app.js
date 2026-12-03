@@ -214,6 +214,7 @@
   }
 
   const CHART_H = 92;
+  let lastChartAnim = { convId: '', stepCount: 0, pathLen: 0, lastX: 0, lastY: 0 };
 
   function buildTrajectorySvg(act) {
     const pts = act.trajectory?.points || [];
@@ -290,11 +291,11 @@
             <line x1="0" y1="${ySoft.toFixed(1)}" x2="${plotW}" y2="${ySoft.toFixed(1)}" stroke="var(--warn)" stroke-opacity="0.38" stroke-width="1" stroke-dasharray="3 4"/>
             <text x="2" y="${Math.max(10, ySoft - 4).toFixed(1)}" text-anchor="start" fill="var(--warn)" fill-opacity="0.85" font-size="9.5" font-family="var(--mono)">soft ${fmtTokens(act.softTokens)}</text>
             ${ckptLines}
-            <path d="${areaD}" fill="url(#chAreaGrad)"/>
-            <path d="${lineD}" fill="none" stroke="${strokeCol}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-            <line id="chart-cursor" x1="${last.x.toFixed(1)}" y1="${padT}" x2="${last.x.toFixed(1)}" y2="${H - padB}" stroke="var(--fg)" stroke-opacity="0" stroke-width="1"/>
-            <circle id="chart-glow" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="10" fill="url(#chDotGlow)"/>
-            <circle id="chart-dot" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="3.4" fill="${strokeCol}" stroke="var(--bg)" stroke-width="1.75"/>
+            <path id="chart-area" d="${areaD}" fill="url(#chAreaGrad)"/>
+            <path id="chart-line" d="${lineD}" fill="none" stroke="${strokeCol}" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+            <line id="chart-cursor" x1="0" y1="${padT}" x2="0" y2="${H - padB}" stroke="var(--fg)" stroke-opacity="0" stroke-width="1" style="transform:translateX(${last.x.toFixed(1)}px)"/>
+            <circle id="chart-glow" cx="0" cy="0" r="10" fill="url(#chDotGlow)" style="transform:translate(${last.x.toFixed(1)}px, ${last.y.toFixed(1)}px)"/>
+            <circle id="chart-dot" cx="0" cy="0" r="3.4" fill="${strokeCol}" stroke="var(--bg)" stroke-width="1.75" style="transform:translate(${last.x.toFixed(1)}px, ${last.y.toFixed(1)}px)"/>
           </svg>
         </div>
       </div>
@@ -308,6 +309,8 @@
     const dot = $('chart-dot');
     const glow = $('chart-glow');
     const cursor = $('chart-cursor');
+    const lineEl = $('chart-line');
+    const areaEl = $('chart-area');
     const pts = act.trajectory?.points || [];
     if (!svg || !readout || pts.length < 2) return;
 
@@ -327,26 +330,103 @@
       x: ((p.step - minStep) / (maxStep - minStep)) * plotW,
       y: padT + plotH - Math.min(1, Math.max(0, p.total / yMax)) * plotH,
     }));
+    const lastPt = coords[coords.length - 1];
+
+    // Calm one-time draw-in per conversation OR smooth tail-append on new steps (never replays on idle polls)
+    const reducedMotion =
+      typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const pathLen = lineEl && typeof lineEl.getTotalLength === 'function' ? lineEl.getTotalLength() : 0;
+    const isNewConv = lastChartAnim.convId !== act.conversationId;
+    const isAppended = !isNewConv && pts.length > lastChartAnim.stepCount && lastChartAnim.pathLen > 0;
+
+    if (!reducedMotion && lineEl && pathLen > 0) {
+      if (isNewConv) {
+        lineEl.style.transition = 'none';
+        lineEl.style.strokeDasharray = `${pathLen}`;
+        lineEl.style.strokeDashoffset = `${pathLen}`;
+        if (areaEl) {
+          areaEl.style.transition = 'none';
+          areaEl.style.opacity = '0';
+        }
+        requestAnimationFrame(() => {
+          lineEl.style.transition = 'stroke-dashoffset 480ms cubic-bezier(0.22, 1, 0.36, 1)';
+          lineEl.style.strokeDashoffset = '0';
+          if (areaEl) {
+            areaEl.style.transition = 'opacity 380ms cubic-bezier(0.22, 1, 0.36, 1)';
+            areaEl.style.opacity = '1';
+          }
+          setTimeout(() => {
+            if (lineEl.isConnected) {
+              lineEl.style.strokeDasharray = '';
+              lineEl.style.strokeDashoffset = '';
+            }
+          }, 520);
+        });
+      } else if (isAppended) {
+        const tailLen = Math.min(pathLen * 0.28, Math.max(6, pathLen - lastChartAnim.pathLen + 4));
+        const prevX = lastChartAnim.lastX;
+        const prevY = lastChartAnim.lastY;
+        lineEl.style.transition = 'none';
+        lineEl.style.strokeDasharray = `${pathLen}`;
+        lineEl.style.strokeDashoffset = `${tailLen}`;
+        if (dot && glow) {
+          dot.style.transition = 'none';
+          glow.style.transition = 'none';
+          dot.style.transform = `translate(${prevX.toFixed(1)}px, ${prevY.toFixed(1)}px)`;
+          glow.style.transform = `translate(${prevX.toFixed(1)}px, ${prevY.toFixed(1)}px)`;
+        }
+        requestAnimationFrame(() => {
+          lineEl.style.transition = 'stroke-dashoffset 360ms cubic-bezier(0.22, 1, 0.36, 1)';
+          lineEl.style.strokeDashoffset = '0';
+          if (dot && glow) {
+            dot.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)';
+            glow.style.transition = 'transform 360ms cubic-bezier(0.22, 1, 0.36, 1)';
+            dot.style.transform = `translate(${lastPt.x.toFixed(1)}px, ${lastPt.y.toFixed(1)}px)`;
+            glow.style.transform = `translate(${lastPt.x.toFixed(1)}px, ${lastPt.y.toFixed(1)}px)`;
+          }
+          setTimeout(() => {
+            if (lineEl.isConnected) {
+              lineEl.style.strokeDasharray = '';
+              lineEl.style.strokeDashoffset = '';
+            }
+            if (dot?.isConnected) dot.style.transition = '';
+            if (glow?.isConnected) glow.style.transition = '';
+          }, 400);
+        });
+      }
+    }
+    lastChartAnim = {
+      convId: act.conversationId,
+      stepCount: pts.length,
+      pathLen,
+      lastX: lastPt.x,
+      lastY: lastPt.y,
+    };
+
+    let cachedRect = null;
+    let cachedTipW = 120;
+    let activePoint = null;
+    let pendingRaf = 0;
+    let lastClientX = 0;
 
     const showPoint = (c, hovering) => {
+      if (hovering && c === activePoint) return;
+      activePoint = hovering ? c : null;
       const pct = c.total > 0 ? Math.round((c.cached / c.total) * 100) : 0;
       const dStr = c.delta > 0 ? ` · +${fmtTokens(c.delta)}` : c.delta < -10000 ? ` · compacted` : '';
       readout.textContent = `Step #${c.step} · ${fmtTokens(c.total)} (${pct}% cached)`;
-      dot.setAttribute('cx', c.x.toFixed(1));
-      dot.setAttribute('cy', c.y.toFixed(1));
-      glow.setAttribute('cx', c.x.toFixed(1));
-      glow.setAttribute('cy', c.y.toFixed(1));
-      cursor.setAttribute('x1', c.x.toFixed(1));
-      cursor.setAttribute('x2', c.x.toFixed(1));
+      const tx = `translate(${c.x.toFixed(1)}px, ${c.y.toFixed(1)}px)`;
+      dot.style.transform = tx;
+      glow.style.transform = tx;
+      cursor.style.transform = `translateX(${c.x.toFixed(1)}px)`;
       cursor.setAttribute('stroke-opacity', hovering ? '0.24' : '0');
       if (tip) {
         if (hovering) {
           tip.textContent = `#${c.step} · ${fmtTokens(c.total)}${dStr}`;
-          const stageW = svg.getBoundingClientRect().width || W;
-          const tipW = tip.offsetWidth || 120;
+          const stageW = cachedRect?.width || W;
           const px = (c.x / W) * stageW;
-          const clampedPx = Math.max(tipW / 2 + 4, Math.min(stageW - tipW / 2 - 4, px));
-          tip.style.left = `${clampedPx.toFixed(1)}px`;
+          const clampedPx = Math.max(cachedTipW / 2 + 4, Math.min(stageW - cachedTipW / 2 - 4, px));
+          tip.style.setProperty('--tip-x', `${clampedPx.toFixed(1)}px`);
           tip.classList.add('show');
         } else {
           tip.classList.remove('show');
@@ -354,32 +434,37 @@
       }
     };
 
+    svg.addEventListener('pointerenter', () => {
+      cachedRect = svg.getBoundingClientRect();
+      if (tip) cachedTipW = Math.max(96, tip.offsetWidth || 120);
+    });
+
     svg.addEventListener('pointermove', (e) => {
-      const ctm = svg.getScreenCTM();
-      let rx;
-      if (ctm && typeof svg.createSVGPoint === 'function') {
-        const pt = svg.createSVGPoint();
-        pt.x = e.clientX;
-        pt.y = e.clientY;
-        rx = pt.matrixTransform(ctm.inverse()).x;
-      } else {
-        const rect = svg.getBoundingClientRect();
+      lastClientX = e.clientX;
+      if (pendingRaf) return;
+      pendingRaf = requestAnimationFrame(() => {
+        pendingRaf = 0;
+        const rect = cachedRect || svg.getBoundingClientRect();
         if (!rect.width) return;
-        rx = ((e.clientX - rect.left) / rect.width) * W;
-      }
-      let best = coords[0];
-      let bestDist = Infinity;
-      for (const c of coords) {
-        const d = Math.abs(c.x - rx);
-        if (d < bestDist) {
-          bestDist = d;
-          best = c;
+        const rx = ((lastClientX - rect.left) / rect.width) * W;
+        let best = coords[0];
+        let bestDist = Infinity;
+        for (const c of coords) {
+          const d = Math.abs(c.x - rx);
+          if (d < bestDist) {
+            bestDist = d;
+            best = c;
+          }
         }
-      }
-      showPoint(best, true);
+        showPoint(best, true);
+      });
     });
 
     svg.addEventListener('pointerleave', () => {
+      if (pendingRaf) {
+        cancelAnimationFrame(pendingRaf);
+        pendingRaf = 0;
+      }
       showPoint(coords[coords.length - 1], false);
     });
   }
