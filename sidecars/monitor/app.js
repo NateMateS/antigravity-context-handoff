@@ -421,9 +421,11 @@
 
     const pres = act.trajectory?.preserved;
     const presParts = [];
-    if (pres?.messages) presParts.push(`<strong>${pres.messages}</strong> msgs`);
-    if (pres?.files) presParts.push(`<strong>${pres.files}</strong> files`);
-    if (pres?.skills) presParts.push(`<strong>${pres.skills}</strong> skills`);
+    if (pres?.messages) presParts.push(`<strong>${pres.messages}</strong> ${pres.messages === 1 ? 'message' : 'messages'}`);
+    if (pres?.files) presParts.push(`<strong>${pres.files}</strong> ${pres.files === 1 ? 'file' : 'files'}`);
+    const presTip = pres?.skills
+      ? `Auto-captured on Compact or Move (${pres.skills} loaded ${pres.skills === 1 ? 'skill' : 'skills'} also tracked)`
+      : 'Auto-captured on Compact or Move';
 
     const allEvs = (snap.recentEvents || []).filter(
       (e) => !e.conversationId || e.conversationId === act.conversationId,
@@ -431,23 +433,21 @@
     const listEvs = allEvs.length ? allEvs : (snap.recentEvents || []);
     const visibleEvs = showAllEvents ? listEvs.slice(0, 12) : listEvs.slice(0, 3);
 
-    // Step 1: Optional handoff checkpoint (promoted when soft/firm; confirmed when staged)
-    const step1Badge = hasDraft
+    const stageBadge = hasDraft
       ? '<span class="wf-tag is-ok">Draft ready</span>'
       : urgent
       ? '<span class="wf-tag is-accent">Recommended</span>'
-      : '<span class="wf-tag">Optional</span>';
+      : '';
 
-    const step1Title = hasDraft ? 'Refresh staged handoff' : 'Stage handoff';
-    const step1Desc = hasDraft
-      ? '8-section summary ready for Compact or a new chat.'
-      : 'Save an 8-section summary before compacting or switching.';
+    const stageTitle = hasDraft ? 'Refresh staged handoff' : 'Stage handoff';
+    const stageDesc = hasDraft
+      ? '8-section summary is ready and will be carried into Compact or a new chat.'
+      : 'Write an 8-section summary of decisions & next steps without leaving this chat.';
 
-    // Step 2: Choose continuation path (Compact here vs Transfer to new chat)
-    const compactDesc = 'Shrink context via /compact and auto-resume.';
+    const compactDesc = 'Run /compact to free context here, then auto-resume with your messages & files.';
     const transferDesc = hasDraft
-      ? 'Open a fresh chat with your staged summary and full record.'
-      : 'Open a fresh chat with your full preserved record.';
+      ? 'Start a fresh chat carrying your staged summary, messages, touched files, and git state.'
+      : 'Start a fresh chat carrying your messages, touched files, git state, and staged summary.';
 
     $('monitor-root').innerHTML = `
       <!-- ZONE 1: UNIFIED TELEMETRY INSTRUMENT -->
@@ -507,8 +507,8 @@
           </div>
           <div class="stat-cell">
             <div class="stat-k">Pace</div>
-            <div class="stat-v num">${act.pacePerStep > 0 ? fmtTokens(act.pacePerStep) : '—'}</div>
-            <div class="stat-s">${act.pacePerStep > 0 ? 'tok / step' : 'calibrating'}</div>
+            <div class="stat-v num">${act.pacePerStep > 0 ? `~${fmtTokens(act.pacePerStep)}` : '—'}</div>
+            <div class="stat-s">${act.pacePerStep > 0 ? 'median / step' : 'calibrating'}</div>
           </div>
           <div class="stat-cell">
             <div class="stat-k">Peak</div>
@@ -523,13 +523,13 @@
         </div>
       </section>
 
-      <!-- ZONE 2: STRUCTURED HANDOFF & RECOVERY WORKFLOW -->
-      <section class="workflow" aria-label="Handoff and recovery workflow">
+      <!-- ZONE 2: UNIFIED HANDOFF & RECOVERY ACTIONS -->
+      <section class="workflow" aria-label="Handoff and recovery actions">
         <div class="zone-head">
           <h2 class="zone-title">Handoff &amp; Recovery</h2>
           ${
             presParts.length
-              ? `<span class="pres-pill num" title="Automatically preserved on Compact or Transfer">${ICONS.shield}<span>${presParts.join(' · ')}</span></span>`
+              ? `<span class="pres-pill num" title="${esc(presTip)}">${ICONS.shield}<span>${presParts.join(' · ')}</span></span>`
               : ''
           }
         </div>
@@ -538,45 +538,41 @@
           act.isSubagent
             ? '<div class="subagent-note">Subagent session — handoff controls are disabled here.</div>'
             : `
-          <div class="wf-stack">
-            <button type="button" class="wf-card wf-step1 ${urgent && !hasDraft ? 'is-recommended' : ''} ${hasDraft ? 'is-staged' : ''}" id="btn-prepare" ${disabled ? 'disabled' : ''}>
+          <div class="action-list">
+            <button type="button" class="action-row ${urgent && !hasDraft ? 'is-recommended' : ''} ${hasDraft ? 'is-staged' : ''}" id="btn-prepare" ${disabled ? 'disabled' : ''}>
               <div class="wf-icon ${hasDraft ? 'is-ok' : ''}">${hasDraft ? ICONS.check : ICONS.handoff}</div>
               <div class="wf-copy">
                 <div class="wf-row">
-                  <span class="wf-step-num">1</span>
-                  <span class="wf-name">${step1Title}</span>
-                  ${step1Badge}
+                  <span class="wf-name">${stageTitle}</span>
+                  ${stageBadge}
                 </div>
-                <p class="wf-desc">${step1Desc}</p>
+                <p class="wf-desc">${stageDesc}</p>
               </div>
               <span class="wf-end">${ICONS.chevron}</span>
             </button>
 
-            <div class="wf-split">
-              <button type="button" class="wf-card wf-choice" id="btn-compact" ${disabled ? 'disabled' : ''}>
-                <div class="wf-choice-top">
-                  <div class="wf-icon">${ICONS.compact}</div>
-                  <span class="wf-tag">Same thread</span>
-                </div>
+            <button type="button" class="action-row" id="btn-compact" ${disabled ? 'disabled' : ''}>
+              <div class="wf-icon">${ICONS.compact}</div>
+              <div class="wf-copy">
                 <div class="wf-row">
-                  <span class="wf-step-num">2</span>
-                  <span class="wf-name">Compact here</span>
+                  <span class="wf-name">Compact this chat</span>
                 </div>
                 <p class="wf-desc">${compactDesc}</p>
-              </button>
+              </div>
+              <span class="wf-end">${ICONS.chevron}</span>
+            </button>
 
-              <button type="button" class="wf-card wf-choice ${hasDraft ? 'is-recommended' : ''}" id="btn-chain" ${disabled ? 'disabled' : ''}>
-                <div class="wf-choice-top">
-                  <div class="wf-icon">${ICONS.newChat}</div>
-                  <span class="wf-tag ${hasDraft ? 'is-accent' : ''}">Fresh thread</span>
-                </div>
+            <button type="button" class="action-row ${hasDraft ? 'is-recommended' : ''}" id="btn-chain" ${disabled ? 'disabled' : ''}>
+              <div class="wf-icon">${ICONS.newChat}</div>
+              <div class="wf-copy">
                 <div class="wf-row">
-                  <span class="wf-step-num">2</span>
-                  <span class="wf-name">Transfer to new chat</span>
+                  <span class="wf-name">Move to a new chat</span>
+                  ${hasDraft ? '<span class="wf-tag is-accent">Recommended</span>' : ''}
                 </div>
                 <p class="wf-desc">${transferDesc}</p>
-              </button>
-            </div>
+              </div>
+              <span class="wf-end">${ICONS.chevron}</span>
+            </button>
           </div>
         `
         }

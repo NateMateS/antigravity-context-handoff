@@ -754,87 +754,47 @@ button { cursor: pointer; }
 }
 
 /* ------------------------------------------------------------------ */
-/* ZONE 2: Structured 2-Step Handoff & Recovery Workflow              */
+/* ZONE 2: Unified Action List                                        */
 /* ------------------------------------------------------------------ */
-.wf-stack {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.wf-split {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
-
-@media (max-width: 440px) {
-  .wf-split {
-    grid-template-columns: 1fr;
-  }
-}
-
-.wf-card {
-  position: relative;
-  display: flex;
-  width: 100%;
-  text-align: left;
-  border-radius: 11px;
+.action-list {
+  border-radius: 12px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-top-color: var(--surface-top);
-  color: var(--fg);
-  transition: background-color 130ms ease, border-color 130ms ease, transform 90ms ease, box-shadow 130ms ease;
+  overflow: hidden;
 }
 
-.wf-card:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--fg) 4.5%, var(--bg));
-  border-color: var(--line-strong);
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+.action-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg);
+  text-align: left;
+  transition: background-color 120ms ease;
 }
-.wf-card:active:not(:disabled) {
-  transform: scale(0.992);
+.action-row:first-child { border-top: 0; }
+.action-row:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 4%, transparent);
 }
-.wf-card:disabled {
+.action-row:active:not(:disabled) {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.action-row:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-/* Attention guidance: only the contextually recommended next step gets accent emphasis */
-.wf-card.is-recommended {
-  border-color: color-mix(in srgb, var(--stage-accent) 42%, var(--line));
-  background: color-mix(in srgb, var(--stage-accent) 5.5%, var(--surface));
+.action-row.is-recommended {
+  background: color-mix(in srgb, var(--stage-accent) 5%, transparent);
 }
-.wf-card.is-recommended:hover:not(:disabled) {
-  border-color: color-mix(in srgb, var(--stage-accent) 62%, var(--line));
-  background: color-mix(in srgb, var(--stage-accent) 9%, var(--surface));
-}
-
-.wf-card.is-staged {
-  border-color: color-mix(in srgb, var(--ok) 32%, var(--line));
-}
-
-/* Step 1: full-width horizontal action tile */
-.wf-step1 {
-  align-items: center;
-  gap: 12px;
-  padding: 13px 14px;
-}
-
-/* Step 2: 2-column choice cards */
-.wf-choice {
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
-  padding: 13px 14px 14px;
-}
-
-.wf-choice-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  gap: 8px;
+.action-row.is-recommended:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--stage-accent) 8.5%, transparent);
 }
 
 .wf-icon {
@@ -848,13 +808,13 @@ button { cursor: pointer; }
   border: 1px solid var(--line);
   color: var(--fg-2);
   flex: none;
-  transition: color 130ms ease, background-color 130ms ease, border-color 130ms ease;
+  transition: color 120ms ease, border-color 120ms ease;
 }
-.wf-card:hover:not(:disabled) .wf-icon {
+.action-row:hover:not(:disabled) .wf-icon {
   color: var(--fg);
   border-color: var(--line-strong);
 }
-.wf-card.is-recommended .wf-icon {
+.action-row.is-recommended .wf-icon {
   background: color-mix(in srgb, var(--stage-accent) 14%, transparent);
   border-color: color-mix(in srgb, var(--stage-accent) 30%, transparent);
   color: var(--stage-accent);
@@ -884,30 +844,8 @@ button { cursor: pointer; }
 .wf-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   flex-wrap: wrap;
-}
-
-.wf-step-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--fill);
-  border: 1px solid var(--line-strong);
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  color: var(--fg-muted);
-  flex: none;
-}
-.wf-card.is-recommended .wf-step-num {
-  background: color-mix(in srgb, var(--stage-accent) 18%, transparent);
-  border-color: color-mix(in srgb, var(--stage-accent) 42%, transparent);
-  color: var(--stage-accent);
 }
 
 .wf-name {
@@ -915,7 +853,7 @@ button { cursor: pointer; }
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--fg);
-  line-height: 1.2;
+  line-height: 1.25;
 }
 
 .wf-tag {
@@ -944,13 +882,10 @@ button { cursor: pointer; }
 }
 
 .wf-desc {
-  margin: 4px 0 0;
+  margin: 2px 0 0;
   font-size: 11.5px;
-  line-height: 1.45;
+  line-height: 1.42;
   color: var(--fg-muted);
-}
-.wf-choice .wf-desc {
-  margin-top: 0;
 }
 
 .wf-end {
@@ -959,9 +894,9 @@ button { cursor: pointer; }
   justify-content: center;
   color: var(--fg-faint);
   flex: none;
-  transition: transform 130ms ease, color 130ms ease;
+  transition: transform 120ms ease, color 120ms ease;
 }
-.wf-card:hover:not(:disabled) .wf-end {
+.action-row:hover:not(:disabled) .wf-end {
   color: var(--fg);
   transform: translateX(2px);
 }
