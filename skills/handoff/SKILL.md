@@ -84,7 +84,7 @@ Run with Antigravity's bundled `agy-node` (or `node` if outside Antigravity) poi
     ```
   This saves `handoff-latest.md`, `handoff-chain-seed.md`, a numbered archive `handoff-<N>.md`, and `handoff-lineage.json`. Then tell the user to either:
   1. Run `/compact` right here (the plugin automatically restores the verbatim record + `handoff-latest.md` and auto-continues), or
-  2. Open [Context Handoff](sidecar://context-handoff/monitor/) and click **Chain Staged Handoff -> New Chat** (launches a fresh conversation on the same model & project via the unsandboxed sidecar API and jumps straight into it).
+  2. Open [Context Handoff](sidecar://context-handoff/monitor/) and click **Move to a new chat** (launches a fresh auto-continuing conversation on the same model & project via the unsandboxed sidecar API and jumps straight into it).
 
 * **Mode B — Direct CLI Chained Fresh Conversation (`CreateConversation`):**
   * **macOS / Linux:**
@@ -102,5 +102,5 @@ Run with Antigravity's bundled `agy-node` (or `node` if outside Antigravity) poi
   * **On exit code `0`:** Reply concisely linking to the fresh session:
     `Handed off to a fresh context: [<Title>](conversation://<new-conversation-id>) (archived at <archive-path>).`
   * **On exit code `4` (terminal HTTP proxy blocked localhost `ConversationService` with HTTP 403):** Do **not** retry blindly. Everything is already saved to `handoff-latest.md`, `handoff-chain-seed.md`, and `handoff-<N>.md` — tell the user concisely and offer:
-    1. Click **Chain Staged Handoff -> New Chat** in [Context Handoff](sidecar://context-handoff/monitor/) (bypasses the terminal proxy via Antigravity's native sidecar API), or
+    1. Click **Move to a new chat** in [Context Handoff](sidecar://context-handoff/monitor/) (bypasses the terminal proxy via Antigravity's native sidecar API and auto-continues), or
     2. Run `/compact` right here for automatic same-tab recovery.

@@ -1107,7 +1107,7 @@ export function formatRecordedBlock(
       if (parts.length) sections.push(`### Skills Still in Use (recorded)\n${parts.join('\n\n')}`);
     } else {
       const sk = parsed.skillsLoaded.map(([name, spath]) => `- \`${name}\` (\`${spath}\`)`).join('\n');
-      sections.push(`### Skills Loaded Earlier (recorded — re-read \`SKILL.md\` if still active)\n${sk}`);
+      sections.push(`### Skills Loaded Earlier (recorded — re-read \`SKILL.md\` only if applicable to the active task)\n${sk}`);
     }
   }
 
@@ -1305,12 +1305,12 @@ export function buildCompactionRecovery({
 
   const directive = autoContinue
     ? 'Antigravity just completed context compaction and this hook auto-continued the turn so you do not stall.\n' +
-      `- **Make compaction visible:** Open with one brief, crisp status line (e.g. \`Compacted (~${Math.floor(beforeToks / 1000)}k tokens -> fresh context) — resuming ...\` or \`Compacted (~${Math.floor(beforeToks / 1000)}k tokens -> fresh context) — ready.\`) so the user clearly sees compaction succeeded.\n` +
+      `- **Make compaction visible:** Open your reply with a 1-line blockquote (e.g. \`> **Context compacted (${deltaHdr})** — restored from handoff record.\`) so the user clearly sees compaction occurred.\n` +
       '- **If there is an active in-progress task / pending next step:** resume and execute it immediately without asking permission.\n' +
       '- **If prior work was already finished and you were waiting on the user:** confirm compaction succeeded and summarize current status/options in 2-3 lines so the user never sees a blank response.\n' +
       '- Re-read any active plan/STATE artifact listed below before editing; do not recap or expose this internal recovery wrapper.'
     : 'Antigravity compacted earlier turns. The deterministic record below restores exact verbatim user instructions and workspace state. ' +
-      `Start your reply with a brief 1-line note confirming compaction occurred (Compaction #${state.compactions}, ${deltaHdr}) so the user has clear visibility, ` +
+      `Open your reply with a 1-line blockquote (\`> **Context compacted (#${state.compactions}, ${deltaHdr})** — restored from handoff record.\`) so the user has clear visibility in-chat, ` +
       're-read any active plan/STATE artifact listed below before continuing, and do not recap this internal recovery wrapper.';
 
   const injectedMsg =
@@ -1727,7 +1727,7 @@ export function buildFreshChainSeed(convId, { cwd = '' } = {}) {
   const cfg = loadConfig();
   const parsed = parseTranscriptFull(tp, cfg);
   const gitState = cwd ? collectGitState(cwd) : '';
-  const recorded = formatRecordedBlock(parsed, gitState, brainDir, cfg, { saveArchive: true, includeSkillBodies: true });
+  const recorded = formatRecordedBlock(parsed, gitState, brainDir, cfg, { saveArchive: true, includeSkillBodies: false });
   const priorNum = Number(parsed.handoffNum || 0);
   const handoffNum = priorNum + 1;
   const rootConv = parsed.rootConversationId || convId;
@@ -1761,7 +1761,10 @@ export function buildFreshChainSeed(convId, { cwd = '' } = {}) {
     'This session continues earlier work from a Context Handoff transfer.\n' +
     `- Root conversation: \`${rootConv}\` | Source: \`${convId}\`\n` +
     `- Handoff #${handoffNum}, created ${nowUtc} at ~${curTokens.toLocaleString('en-US')} tokens (${Math.floor(curTokens / 1000)}k)\n\n` +
-    'You are the same assistant continuing the same work for the same user. Do not announce this handoff wrapper back to the user — pick up cleanly from the next step.\n\n' +
+    'You are the same assistant continuing the same work for the same user. ' +
+    'Auto-continue immediately: execute **Next step** below without waiting for the user to revive you ' +
+    '(only pause if Next step explicitly says to wait for the user, in which case state briefly where things stand). ' +
+    'Do not recap or expose this internal handoff wrapper.\n\n' +
     `${recorded}${tailBlock}`;
 
   writeFileSync(chainSeedFile, seedTxt, 'utf-8');

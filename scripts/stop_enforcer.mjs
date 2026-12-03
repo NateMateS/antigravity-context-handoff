@@ -112,7 +112,7 @@ export function runStop(payload) {
 
   if (cur < firm || cur - baseline < minGrowth) return {};
 
-  if (metrics.lastReplyHasState || hasRecentHandoffFile(artifactDir)) {
+  if (hasRecentHandoffFile(artifactDir)) {
     state.stopEnforced = true;
     core.saveStateAtomic(convId, state);
     return {};
@@ -134,10 +134,10 @@ export function runStop(payload) {
     decision: 'continue',
     reason:
       `[CONTEXT HANDOFF ENFORCEMENT] Live context is ${cur.toLocaleString('en-US')} tokens ` +
-      `(past firm threshold ${firm.toLocaleString('en-US')}) and no durable STATE block or pre-compaction ` +
-      `handoff was saved yet. Before stopping, either append a compact STATE block (Goal & Walls, Settled & Why, ` +
-      `Verified vs. Open, Next) or save an 8-section handoff via the \`handoff\` skill (\`--for-compact\`) ` +
-      `and advise the user to run \`/compact\` or chain from the Context Handoff pane.`,
+      `(past firm threshold ${firm.toLocaleString('en-US')}) and no validated 8-section handoff (\`handoff-latest.md\`) ` +
+      `has been staged yet. Before stopping, run the \`handoff\` skill with \`--for-compact\` to save ` +
+      `\`handoff-latest.md\`, then give the user a 1-click [Context Handoff](sidecar://context-handoff/monitor/) link ` +
+      `to click **Move to a new chat** (recommended) or **Compact this chat**.`,
   };
 }
 

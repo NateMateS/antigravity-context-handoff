@@ -423,9 +423,8 @@
     const presParts = [];
     if (pres?.messages) presParts.push(`<strong>${pres.messages}</strong> ${pres.messages === 1 ? 'message' : 'messages'}`);
     if (pres?.files) presParts.push(`<strong>${pres.files}</strong> ${pres.files === 1 ? 'file' : 'files'}`);
-    const presTip = pres?.skills
-      ? `Auto-captured on Compact or Move (${pres.skills} loaded ${pres.skills === 1 ? 'skill' : 'skills'} also tracked)`
-      : 'Auto-captured on Compact or Move';
+    if (pres?.skills) presParts.push(`<strong>${pres.skills}</strong> ${pres.skills === 1 ? 'skill' : 'skills'}`);
+    const presTip = 'Auto-captured on Compact or Move — skills are listed by path to re-read if applicable';
 
     const allEvs = (snap.recentEvents || []).filter(
       (e) => !e.conversationId || e.conversationId === act.conversationId,

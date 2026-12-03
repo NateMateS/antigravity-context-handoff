@@ -115,7 +115,7 @@ async function main() {
   });
   const recordedChain = core.formatRecordedBlock(parsed, gitState, artifactDir, cfg, {
     saveArchive: false,
-    includeSkillBodies: true,
+    includeSkillBodies: false,
   });
 
   const priorNum = Number(parsed.handoffNum || 0);
@@ -156,8 +156,9 @@ async function main() {
     `- Handoff #${handoffNum}, written ${nowUtc} at ~${curTokens.toLocaleString('en-US')} tokens (${Math.floor(curTokens / 1000)}k)\n` +
     `- Archived at: \`${archivePath}\`\n\n` +
     'You are the same assistant continuing the same work for the same user. ' +
-    'Do not summarize or announce this handoff back to the user — pick up cleanly from **Next step** below ' +
-    '(if Next step says to wait for the user, state briefly where things stand and wait).\n\n' +
+    'Auto-continue immediately: execute **Next step** below without waiting for the user to revive you ' +
+    '(only pause if Next step explicitly says to wait for the user, in which case state briefly where things stand). ' +
+    'Do not summarize or expose this internal handoff wrapper.\n\n' +
     `${recordedBlock}\n\n---\n\n## The Handoff (written by the previous context)\n\n${modelHandoff}\n`;
 
   const archiveSeed = makeSeed(args.forCompact ? recordedCompact : recordedChain);

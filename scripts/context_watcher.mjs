@@ -136,8 +136,9 @@ export function runHook(payload) {
         `(cached: ${metrics.latestCached.toLocaleString('en-US')}, new: ${metrics.latestInput.toLocaleString('en-US')}; ` +
         `firm threshold: ${Math.floor(firm / 1000)}k).\n` +
         `Do not start new large tasks in this context. Finish only the immediate atomic step ` +
-        `if nearly done, flush a compact STATE block (or run the \`handoff\` skill with \`--for-compact\` ` +
-        `to save an 8-section handoff), and advise the user to run \`/compact\` or chain into a fresh conversation via Context Handoff.`;
+        `if nearly done, then run the \`handoff\` skill with \`--for-compact\` to stage a validated 8-section ` +
+        `handoff (\`handoff-latest.md\`), and surface ${SIDECAR_PILL} so the user can click **Move to a new chat** ` +
+        `(recommended — starts a fresh auto-continuing chat) or **Compact this chat**.`;
       userBanner =
         `**Context Firm Threshold:** \`${Math.floor(cur / 1000)}k / ${Math.floor(win / 1000)}k\` tokens ` +
         `(firm \`${Math.floor(firm / 1000)}k\`). Good time to run \`/compact\` or hand off · ${SIDECAR_PILL}`;
