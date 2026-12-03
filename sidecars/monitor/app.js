@@ -556,13 +556,14 @@
     ['commands', 'Commands'],
     ['summary', '8-section draft'],
   ];
-  function formatCopyMeta(hasDraft) {
-    const selected = COPY_OPTS.filter(([k]) => (k === 'summary' ? hasDraft && copyInclude.summary : copyInclude[k])).map(
-      ([k, lbl]) => (k === 'summary' ? 'draft' : lbl.toLowerCase()),
-    );
-    return selected.length
-      ? `Copy session markdown (${selected.join(', ')}) to paste anywhere.`
-      : 'Copy session metadata header to paste anywhere.';
+  function formatCopySummary(hasDraft) {
+    const count = COPY_OPTS.filter(([k]) => (k === 'summary' ? hasDraft && copyInclude.summary : copyInclude[k])).length;
+    if (count === 0) return 'Header only · pure markdown';
+    return `${count} ${count === 1 ? 'section' : 'sections'} · pure markdown`;
+  }
+
+  function formatCopyMeta() {
+    return 'Portable markdown snapshot to paste anywhere.';
   }
 
   function renderMonitor(snap) {
@@ -657,7 +658,8 @@
       ? 'Building markdown snapshot…'
       : justCopied
       ? `Copied · ${fmtTokens(copyFeedback.chars)} chars`
-      : formatCopyMeta(hasDraft);
+      : formatCopyMeta();
+    const copySummary = formatCopySummary(hasDraft);
 
     $('monitor-root').innerHTML = `
       <!-- ZONE 1: UNIFIED TELEMETRY INSTRUMENT -->
@@ -786,15 +788,16 @@
             <div class="copy-fold" id="copy-fold">
               <div class="copy-fold-inner">
                 <div class="copy-body">
-                  <div class="copy-opts" id="copy-opts-tray">
+                  <div class="copy-opts" id="copy-opts-tray" role="group" aria-label="Sections to include">
                     ${COPY_OPTS.map(([key, lbl]) => {
                       const locked = key === 'summary' && !hasDraft;
                       const on = !locked && copyInclude[key];
                       const tip = locked ? ' title="Stage a fresh 8-section summary via Prepare for /compact first"' : '';
-                      return `<button type="button" class="copy-pill ${on ? 'is-on' : ''}" data-copy-opt="${key}" aria-pressed="${on ? 'true' : 'false'}"${locked ? ' disabled' : ''}${tip}>${lbl}</button>`;
+                      return `<button type="button" class="copy-pill ${on ? 'is-on' : ''}" data-copy-opt="${key}" aria-pressed="${on ? 'true' : 'false'}"${locked ? ' disabled' : ''}${tip}><span class="copy-pill-check" aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 6.2 5 8.7 9.5 3.5"/></svg></span><span>${lbl}</span></button>`;
                     }).join('')}
                   </div>
-                  <div class="copy-actions">
+                  <div class="copy-footer">
+                    <span class="copy-summary" id="copy-summary-text">${esc(copySummary)}</span>
                     <button type="button" class="copy-exec-btn ${justCopied ? 'is-copied' : ''}" id="btn-copy-context" ${act.isSubagent || copyBusy ? 'disabled' : ''}>
                       ${copyBusy ? SPINNER : justCopied ? ICONS.check : ICONS.copy}
                       <span>${copyBusy ? 'Copying…' : justCopied ? `Copied · ${fmtTokens(copyFeedback.chars)} chars` : 'Copy markdown'}</span>
@@ -1593,7 +1596,11 @@
           ? 'Building markdown snapshot…'
           : justCopied
           ? `Copied · ${fmtTokens(copyFeedback.chars)} chars`
-          : formatCopyMeta(hasDraft);
+          : formatCopyMeta();
+      }
+      const summaryEl = $('copy-summary-text');
+      if (summaryEl) {
+        summaryEl.textContent = formatCopySummary(hasDraft);
       }
       const execBtn = $('btn-copy-context');
       if (execBtn) {
@@ -1653,9 +1660,9 @@
         copyInclude[key] = !copyInclude[key];
         pill.classList.toggle('is-on', copyInclude[key]);
         pill.setAttribute('aria-pressed', String(copyInclude[key]));
-        const metaEl = $('copy-meta-text');
-        if (metaEl && !copyBusy && !(copyFeedback && copyFeedback.convId === act.conversationId)) {
-          metaEl.textContent = formatCopyMeta(Boolean(act.hasLatestHandoff));
+        const summaryEl = $('copy-summary-text');
+        if (summaryEl) {
+          summaryEl.textContent = formatCopySummary(Boolean(act.hasLatestHandoff));
         }
       });
     });
