@@ -908,8 +908,12 @@
     if (!act || !totalFiles) {
       if (lastArchivesSig !== 'empty') {
         lastArchivesSig = 'empty';
-        $('archives-list').innerHTML =
-          '<div class="empty">No handoff archives saved for this chain yet. They appear automatically after compaction or staging a handoff.</div>';
+        $('archives-list').innerHTML = `
+          <div class="empty-card">
+            <div class="empty-ico">${ICONS.handoff}</div>
+            <div class="empty-title">No archives yet</div>
+            <p class="empty-desc">Handoff summaries and message archives appear here automatically after staging a handoff or compacting.</p>
+          </div>`;
       }
       return;
     }
@@ -932,20 +936,21 @@
                 </div>`
               : ''
           }
-          <div class="flat-list">
+          <div class="arch-card">
             ${g.files
               .map((f) => {
                 const cid = f.conversationId || g.conversationId;
                 const key = `${cid}::${f.name}`;
                 const isActive = key === activePreviewKey;
-                return `<div class="flat-row interactive arch-row ${isActive ? 'is-selected' : ''}" data-preview-row="${esc(key)}" data-preview="${esc(f.name)}" data-conv-id="${esc(cid)}">
-                  <div class="flat-main">
-                    <div class="flat-title">${esc(archiveTitle(f.name))}</div>
-                    <div class="flat-sub num"><span class="mono">${esc(f.name)}</span><span>·</span><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
+                return `<div class="arch-row ${isActive ? 'is-selected' : ''}" data-preview-row="${esc(key)}" data-preview="${esc(f.name)}" data-conv-id="${esc(cid)}">
+                  <span class="arch-ico" aria-hidden="true">${ICONS.handoff}</span>
+                  <div class="arch-main">
+                    <div class="arch-title">${esc(archiveTitle(f.name))}</div>
+                    <div class="arch-sub num"><span class="mono">${esc(f.name)}</span><span>·</span><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
                   </div>
-                  <div class="flat-right">
-                    <button type="button" class="link-btn" data-preview="${esc(f.name)}" data-conv-id="${esc(cid)}">${isActive ? 'Hide' : 'Preview'}</button>
-                    <button type="button" class="link-btn link-muted" data-open-uri="${esc(f.uri)}">Open</button>
+                  <div class="arch-actions">
+                    <button type="button" class="arch-pill" data-preview="${esc(f.name)}" data-conv-id="${esc(cid)}">${isActive ? 'Hide' : 'Preview'}</button>
+                    <button type="button" class="arch-open-btn" data-open-uri="${esc(f.uri)}" title="Open file in editor pane" aria-label="Open ${esc(f.name)} in editor pane">${ICONS.newChat}</button>
                   </div>
                 </div>`;
               })
@@ -969,7 +974,10 @@
         if (!res.ok) throw new Error(data.error || 'Could not read file');
         previewText = data.content || '';
         activePreviewKey = key;
-        $('preview-title').textContent = `${data.fileName} · ${Number(data.chars || 0).toLocaleString()} chars`;
+        const lines = previewText ? previewText.split('\n').length : 0;
+        $('preview-title').textContent = data.fileName || fname;
+        const statsEl = $('preview-stats');
+        if (statsEl) statsEl.textContent = `${fmtTokens(Number(data.chars || 0))} chars · ${lines} ${lines === 1 ? 'line' : 'lines'}`;
         $('preview-box').textContent = previewText;
         const wrap = $('preview-wrap');
         if (wrap) {
@@ -1112,11 +1120,15 @@
 
     const headTitle = chain[0]?.title || 'Current conversation';
     const hasBranch = [...childCountBySource.values()].some((n) => n > 1);
+    const totalSubs = chain.reduce((acc, s) => acc + (Array.isArray(s.subagents) ? s.subagents.length : 0), 0);
+    const chainMetaParts = [`${chain.length} ${chain.length === 1 ? 'hop' : 'hops'}`];
+    if (totalSubs) chainMetaParts.push(`${totalSubs} ${totalSubs === 1 ? 'subagent' : 'subagents'}`);
+    if (hasBranch) chainMetaParts.push('branched');
 
     $('sessions-list').innerHTML = `
       <div class="chain-head">
         <div class="chain-head-title" title="${esc(headTitle)}">${esc(headTitle)}</div>
-        <span class="chain-head-meta num">${chain.length} ${chain.length === 1 ? 'hop' : 'hops'}${hasBranch ? ' · branched' : ''}</span>
+        <span class="chain-head-meta num">${esc(chainMetaParts.join(' · '))}</span>
       </div>
       <div class="chain-timeline">
         ${chain
@@ -1124,6 +1136,7 @@
             const isHost = Boolean(hostConvId && s.conversationId === hostConvId);
             const isSel = s.conversationId === curId;
             const pct = Math.min(100, Math.max(2, s.windowPct));
+            const pctLabel = `${Math.round(s.windowPct || 0)}%`;
             const src = s.sourceConversationId ? byId.get(s.sourceConversationId) : null;
             const showFrom = Boolean(src && hasBranch);
             const isLast = idx === chain.length - 1;
@@ -1149,27 +1162,31 @@
                 ${!isLast ? '<span class="chain-line"></span>' : ''}
               </div>
               <div class="chain-col">
-                <div class="flat-row interactive chain-card ${isSel ? 'is-selected' : ''} ${s.archived ? 'is-archived' : ''}" data-open-conv="${esc(s.conversationId)}" title="${isHost ? 'Current tab' : 'Click to switch to this chat'}">
-                  <div class="flat-main">
-                    <div class="flat-title">
+                <div class="chain-card ${isHost ? 'is-host' : ''} ${isSel ? 'is-selected' : ''} ${s.archived ? 'is-archived' : ''}" data-open-conv="${esc(s.conversationId)}" title="${isHost ? 'Current tab' : 'Click to switch to this chat'}">
+                  <div class="chain-card-top">
+                    <div class="chain-card-title">
                       ${s.runState === 'running' ? SPINNER : ''}
                       <span class="t">${esc(hopLabelOf(s))}</span>
                       ${isHost ? '<span class="tag-here">This tab</span>' : ''}
                       ${isSel && !isHost ? '<span class="tag-inspect">Inspecting</span>' : ''}
                       ${s.archived ? '<span class="tag-arch">Archived</span>' : ''}
                     </div>
-                    <div class="flat-sub num">
-                      <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
-                      <span>·</span>
-                      <span>${fmtAgo(s.updatedAt)}</span>
-                      ${showFrom ? `<span>·</span><span class="chain-from">from ${esc(hopLabelOf(src))}</span>` : ''}
-                      ${subsPill}
+                    <div class="chain-card-end">
+                      ${
+                        !isHost
+                          ? `<button type="button" class="chain-inspect-btn" data-inspect-conv="${esc(s.conversationId)}" title="Inspect telemetry without leaving this tab">Inspect</button>`
+                          : `<span class="chain-pct num">${pctLabel}</span>`
+                      }
                     </div>
                   </div>
-                  <div class="flat-right">
-                    <span class="sess-bar-wrap"><span class="sess-bar-fill ${esc(s.stage)}" style="width:${pct}%"></span></span>
-                    ${!isHost ? `<button type="button" class="link-btn link-muted" data-inspect-conv="${esc(s.conversationId)}" title="Inspect telemetry without leaving this tab">Inspect</button>` : ''}
+                  <div class="chain-card-sub num">
+                    <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
+                    <span>·</span>
+                    <span>${fmtAgo(s.updatedAt)}</span>
+                    ${showFrom ? `<span>·</span><span class="chain-from">from ${esc(hopLabelOf(src))}</span>` : ''}
+                    ${subsPill}
                   </div>
+                  <span class="chain-bar" aria-hidden="true"><span class="sess-bar-fill ${esc(s.stage)}" style="width:${pct}%"></span></span>
                 </div>
                 ${subsHtml}
               </div>
@@ -1312,7 +1329,7 @@
                       .map((m, idx) => {
                         const isExtra = idx >= DEFAULT_HITS_PER_GROUP;
                         return `<button type="button" class="search-hit ${isExtra ? 'is-extra' : ''} ${isExtra && !isExpanded ? 'hidden' : ''}" data-search-open="${esc(g.conversationId)}">
-                          <span class="hit-role">${m.role === 'user' ? 'You' : 'AI'}</span>
+                          <span class="hit-role ${m.role === 'user' ? 'is-user' : ''}">${m.role === 'user' ? 'You' : 'AI'}</span>
                           <span class="hit-snip">${esc(m.before)}<mark>${esc(m.match)}</mark>${esc(m.after)}</span>
                         </button>`;
                       })
@@ -1776,14 +1793,15 @@
   $('btn-copy-preview').addEventListener('click', async () => {
     if (!previewText) return;
     const btn = $('btn-copy-preview');
+    const lbl = $('btn-copy-preview-lbl');
     try {
       await navigator.clipboard.writeText(previewText);
       if (btn) {
         clearTimeout(previewCopyTimer);
-        btn.textContent = 'Copied';
+        if (lbl) lbl.textContent = 'Copied';
         btn.classList.add('is-ok');
         previewCopyTimer = setTimeout(() => {
-          btn.textContent = 'Copy';
+          if (lbl) lbl.textContent = 'Copy';
           btn.classList.remove('is-ok');
         }, 1800);
       }

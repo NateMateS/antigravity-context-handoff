@@ -65,12 +65,18 @@
       <div id="archives-list"></div>
       <div id="preview-wrap" class="preview-wrap" aria-hidden="true">
         <div class="preview-fold-inner">
-          <div class="preview-inner">
+          <div class="preview-card">
             <div class="preview-head">
-              <span id="preview-title" class="mono"></span>
-              <div class="banner-actions">
-                <button type="button" class="link-btn" id="btn-copy-preview">Copy</button>
-                <button type="button" class="link-btn" id="btn-close-preview">Close</button>
+              <div class="preview-head-meta">
+                <span id="preview-title" class="preview-fname mono"></span>
+                <span id="preview-stats" class="preview-stats num"></span>
+              </div>
+              <div class="preview-actions">
+                <button type="button" class="preview-btn" id="btn-copy-preview" title="Copy file contents">
+                  <svg class="act-ico" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.25" y="5.25" width="7.75" height="8.25" rx="1.5"/><path d="M10.75 5.25V3.75a1.5 1.5 0 0 0-1.5-1.5h-4.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5h.5"/></svg>
+                  <span id="btn-copy-preview-lbl">Copy</span>
+                </button>
+                <button type="button" class="preview-close" id="btn-close-preview" title="Close preview (Esc)" aria-label="Close preview">×</button>
               </div>
             </div>
             <pre id="preview-box" class="preview-box"></pre>
@@ -88,6 +94,7 @@
         </svg>
         <input id="chain-search-input" class="search-input" type="text" placeholder="Search this chain… (Ctrl+F)" autocomplete="off" spellcheck="false" aria-label="Search across this handoff chain">
         <button type="button" id="btn-search-clear" class="search-clear hidden" aria-label="Clear search" title="Clear (Esc)">×</button>
+        <span class="search-sep" aria-hidden="true"></span>
         <button type="button" id="btn-search-case" class="search-opt" aria-pressed="false" title="Match case">Aa</button>
         <button type="button" id="btn-search-subagents" class="search-opt is-on" aria-pressed="true" title="Include subagent transcripts">Subagents</button>
       </div>
