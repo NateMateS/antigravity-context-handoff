@@ -957,6 +957,106 @@ button { cursor: pointer; }
 .btn-primary:active:not(:disabled) { transform: scale(0.985); }
 .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
 
+/* Demoted Quick Transfer Escape Hatch + Selectable Payload Pills */
+.quick-box {
+  margin-top: 10px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 9px;
+  background: transparent;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.quick-box.is-elevated {
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--stage-accent) 40%, var(--line-strong));
+  background: color-mix(in srgb, var(--stage-accent) 5%, transparent);
+}
+
+.quick-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+}
+
+.quick-trigger {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  padding: 0;
+}
+.quick-trigger:hover:not(:disabled) .quick-title { color: var(--fg); }
+.quick-trigger:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.quick-title {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--fg-2);
+  transition: color 110ms ease;
+}
+.quick-sub-lbl { font-weight: 400; color: var(--fg-muted); }
+
+.quick-meta {
+  font-size: 11px;
+  color: var(--fg-faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.quick-cust-btn {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11px;
+  font-weight: 500;
+  transition: background-color 110ms ease, color 110ms ease;
+}
+.quick-cust-btn:hover,
+.quick-cust-btn.is-open {
+  background: var(--fill-hover);
+  color: var(--fg);
+}
+
+.quick-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 0 11px 9px;
+}
+
+.quick-pill {
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--fg-faint);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.25;
+  transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
+}
+.quick-pill:hover { color: var(--fg-2); background: var(--fill); }
+.quick-pill.is-on {
+  color: var(--fg);
+  background: var(--fill-hover);
+  border-color: color-mix(in srgb, var(--fg) 26%, transparent);
+}
+
+.history-toggle.is-empty {
+  cursor: default;
+  opacity: 0.72;
+}
+.history-toggle.is-empty:hover { color: var(--fg-muted); }
+
 /* ------------------------------------------------------------------ */
 /* Bottom Rail: Collapsible History Disclosure                        */
 /* ------------------------------------------------------------------ */

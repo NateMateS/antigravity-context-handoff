@@ -69,19 +69,18 @@ The exact immediate next action and which files/lines to read first (or "Wait fo
 
 Run with Antigravity's bundled `agy-node` (or `node` if outside Antigravity) pointing to the plugin script next to this skill (`~/.gemini/config/plugins/context-handoff/scripts/chain_handoff.mjs`):
 
-* **Mode A — Direct Auto-Handoff (`CreateConversation`, recommended default):**
+* **Mode A — Direct Auto-Handoff (`CreateConversation`, recommended default — inherits source title automatically):**
   * **macOS / Linux:**
     ```bash
     agy-node "$HOME/.gemini/config/plugins/context-handoff/scripts/chain_handoff.mjs" \
-      --handoff "<Artifact Directory Path>/handoff-draft.md" \
-      --title "<Short Title — Handoff>"
+      --handoff "<Artifact Directory Path>/handoff-draft.md"
     ```
   * **Windows (PowerShell):**
     ```powershell
     agy-node "$env:USERPROFILE\.gemini\config\plugins\context-handoff\scripts\chain_handoff.mjs" `
-      --handoff "<Artifact Directory Path>\handoff-draft.md" `
-      --title "<Short Title — Handoff>"
+      --handoff "<Artifact Directory Path>\handoff-draft.md"
     ```
+  *(Pass `--title "<Custom Title>"` only if the user explicitly asked to rename the new chat.)*
   * **On exit code `0`:** The fresh conversation is already created and auto-continuing. Reply concisely linking straight to it:
     `Handed off to a fresh context: [<Title>](conversation://<new-conversation-id>) (archived at <archive-path>).`
   * **On exit code `4` (terminal HTTP proxy blocked localhost `ConversationService` with HTTP 403):** Do **not** retry blindly. Everything is already staged to `handoff-latest.md`, `handoff-chain-seed.md`, and `handoff-<N>.md` — tell the user concisely and offer:

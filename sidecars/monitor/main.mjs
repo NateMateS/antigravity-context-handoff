@@ -5,7 +5,7 @@
  * the exact same `handoff_core.mjs` module as the lifecycle hooks.
  */
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Response, SidecarApp } from 'sidecar_sdk';
@@ -207,7 +207,9 @@ function computeEtag(snapshot) {
           act.softTokens,
           act.firmTokens,
           act.runState,
+          act.hasLatestHandoff ? 1 : 0,
           act.handoffRedirect?.targetId || '',
+          act.pendingChain?.createdAt || 0,
           act.trajectory?.points?.length || 0,
           (act.handoffFiles || []).map((f) => `${f.name}:${f.bytes}:${f.updatedAt}`),
           (act.chainArchives || []).map((g) => `${g.conversationId}:${g.files.map((f) => `${f.name}:${f.bytes}`).join(',')}`),
@@ -266,8 +268,9 @@ export function createMonitorHandlers() {
     buildChainSeed(data = {}) {
       const convId = String(data.conversationId || '').trim();
       const cwd = String(data.cwd || '').trim();
+      const include = data.include && typeof data.include === 'object' ? data.include : {};
       try {
-        return core.buildFreshChainSeed(convId, { cwd });
+        return core.buildFreshChainSeed(convId, { cwd, include });
       } catch (err) {
         return new Response(JSON.stringify({ error: err.message }), {
           status: 400,
@@ -327,6 +330,7 @@ export function createMonitorHandlers() {
     async groupChain(data = {}) {
       const sourceId = String(data.sourceId || '').trim();
       const targetId = String(data.targetId || '').trim();
+      const rootId = String(data.rootId || '').trim();
       if (!sourceId || !targetId) return { ok: false };
       try {
         const cfg = core.loadConfig();
@@ -334,7 +338,7 @@ export function createMonitorHandlers() {
         const conv = src?.conversation || src || {};
         const existing = conv?.annotations?.conversationGroupId || '';
         const srcTitle = String(conv?.annotations?.title || '').trim();
-        const groupId = existing || `handoff-${sourceId.slice(0, 12)}`;
+        const groupId = existing || `handoff-${String(rootId || sourceId).slice(0, 12)}`;
         const srcAnn = cfg.archiveSourceOnHandoff
           ? { conversationGroupId: groupId, archived: true }
           : { conversationGroupId: groupId };
@@ -345,6 +349,25 @@ export function createMonitorHandlers() {
           lsCall('UpdateConversation', { conversationId: sourceId, annotations: srcAnn }),
           lsCall('UpdateConversation', { conversationId: targetId, annotations: tgtAnn }),
         ]);
+        // Clear pending-chain marker if this transfer fulfilled an exit-4 queue
+        try {
+          const pp = join(core.resolveAppDataDir(), 'brain', sourceId, 'handoff-pending-chain.json');
+          if (existsSync(pp)) unlinkSync(pp);
+        } catch {
+          // ignore
+        }
+        core.logTelemetry({
+          event: 'chained_handoff_created',
+          sourceConversationId: sourceId,
+          rootConversationId: rootId || sourceId,
+          newConversationId: targetId,
+          groupId,
+          sourceArchived: Boolean(cfg.archiveSourceOnHandoff),
+          handoffNum: Number(data.handoffNum || 1),
+          model: String(data.model || ''),
+          tokensAtHandoff: Number(data.curTokens || 0),
+          archivePath: String(data.archivePath || ''),
+        });
         convIndexAt = 0;
         return { ok: true, groupId, archived: Boolean(cfg.archiveSourceOnHandoff) };
       } catch {

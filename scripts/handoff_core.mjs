@@ -1027,9 +1027,15 @@ export function formatRecordedBlock(
   gitState,
   artifactDir,
   cfg = DEFAULT_CONFIG,
-  { saveArchive = true, includeSkillBodies = false } = {},
+  { saveArchive = true, includeSkillBodies = false, include = {} } = {},
 ) {
-  const msgs = parsed.userMessages || [];
+  const incMessages = include.messages !== false;
+  const incFiles = include.files !== false;
+  const incGit = include.git !== false;
+  const incSkills = include.skills !== false;
+  const incCommands = include.commands !== false;
+
+  const msgs = incMessages ? parsed.userMessages || [] : [];
   let archivePath = '';
   if (saveArchive && artifactDir && msgs.length) {
     try {
@@ -1077,7 +1083,7 @@ export function formatRecordedBlock(
       "- **Any handoff or summary below is the previous context's best understanding, not ground truth.** Verify anything marked unverified before building on it; do not recap this wrapper to the user.",
   );
 
-  if (parsed.skillsLoaded?.length) {
+  if (incSkills && parsed.skillsLoaded?.length) {
     if (includeSkillBodies) {
       const maxSkillChars = Number(cfg.maxSkillChars || 40_000);
       const carried = [];
@@ -1142,12 +1148,12 @@ export function formatRecordedBlock(
     sections.push(`### Active Task Checklist (\`update_steps\`, recorded)\n${tl}`);
   }
 
-  if (gitState) {
+  if (incGit && gitState) {
     sections.push(`### Git State (recorded)\n\`\`\`text\n${gitState}\n\`\`\``);
   }
 
-  const edited = parsed.filesEdited || [];
-  const read = parsed.filesRead || [];
+  const edited = incFiles ? parsed.filesEdited || [] : [];
+  const read = incFiles ? parsed.filesRead || [] : [];
   if (edited.length || read.length) {
     const fl = [];
     if (edited.length) {
@@ -1161,7 +1167,7 @@ export function formatRecordedBlock(
     sections.push(`### Files Touched (recorded; paths only, shell edits not tracked)\n${fl.join('\n')}`);
   }
 
-  if (parsed.commands?.length) {
+  if (incCommands && parsed.commands?.length) {
     const cmdLines = parsed.commands.map((c) => {
       const tag = c.exitCode === 0 ? 'ok' : c.exitCode !== null ? `exit ${c.exitCode}` : 'run';
       const label = c.summary || c.command;
@@ -1296,7 +1302,7 @@ export function buildCompactionRecovery({
   const parsed = parseTranscriptFull(transcriptPath, cfg);
   const gitState = collectGitState(cwd);
   const recorded = formatRecordedBlock(parsed, gitState, artifactDir, cfg, { saveArchive: true, includeSkillBodies: false });
-  const preHandoff = readLatestHandoffArtifact(artifactDir);
+  const preHandoff = isDraftFresh(artifactDir, transcriptPath) ? readLatestHandoffArtifact(artifactDir) : '';
   const preBlock = preHandoff ? `\n\n---\n\n## Pre-Compaction Handoff (written before compaction)\n\n${preHandoff}` : '';
 
   const deltaHdr = zeroLag
@@ -1545,6 +1551,41 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
 // Per-conversation mtime/size/ino cache so 2.5s sidecar polls do O(1) stat checks
 const summaryCache = new Map();
 
+export function isDraftFresh(brainDir, transcriptPath, maxAgeMs = 20 * 60_000) {
+  const latestPath = join(brainDir, 'handoff-latest.md');
+  if (!existsSync(latestPath)) return false;
+  try {
+    const lStat = statSync(latestPath);
+    if (!lStat.isFile() || lStat.size < 200) return false;
+    const age = Date.now() - lStat.mtimeMs;
+    if (age > maxAgeMs) return false;
+    // If transcript grew significantly (> 20 KB) after the draft was written, the draft is stale
+    if (transcriptPath && existsSync(transcriptPath)) {
+      const tpStat = statSync(transcriptPath);
+      if (tpStat.mtimeMs > lStat.mtimeMs + 120_000) {
+        return false;
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function inferFallbackCwd(parsed) {
+  const candidates = [...(parsed.filesEdited || []).slice().reverse(), ...(parsed.filesRead || []).slice().reverse()];
+  for (const fp of candidates) {
+    if (!fp || typeof fp !== 'string') continue;
+    let dir = dirname(fp);
+    for (let i = 0; i < 6; i++) {
+      if (!dir || dir === dirname(dir)) break;
+      if (existsSync(join(dir, '.git'))) return dir;
+      dir = dirname(dir);
+    }
+  }
+  return '';
+}
+
 export function listHandoffFilesForConv(convId) {
   if (!convId || /[/\\]|\.\./.test(convId)) return [];
   const brainDir = join(resolveAppDataDir(), 'brain', convId);
@@ -1746,7 +1787,7 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
       // ignore
     }
   }
-  const hasLatest = existsSync(join(brainDir, 'handoff-latest.md'));
+  const hasLatest = isDraftFresh(brainDir, tp);
   const hasChainSeed = existsSync(join(brainDir, 'handoff-chain-seed.md'));
   const trajectory = readTokenSeriesCached(tp, 72);
   let handoffRedirect = null;
@@ -1761,12 +1802,33 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
   } catch {
     // ignore
   }
+  let pendingChain = null;
+  try {
+    const pp = join(brainDir, 'handoff-pending-chain.json');
+    if (existsSync(pp)) {
+      const pd = JSON.parse(readFileSync(pp, 'utf-8'));
+      if (pd?.createdAt && Date.now() - Number(pd.createdAt || 0) <= 45_000) {
+        pendingChain = {
+          sourceId: String(pd.sourceId || convId),
+          rootId: String(pd.rootId || ''),
+          title: String(pd.title || ''),
+          model: String(pd.model || ''),
+          handoffNum: Number(pd.handoffNum || 1),
+          archivePath: String(pd.archivePath || ''),
+          createdAt: Number(pd.createdAt),
+        };
+      }
+    }
+  } catch {
+    // ignore
+  }
   return {
     ...base,
     handoffFiles,
     hasLatestHandoff: hasLatest,
     hasReadyChainSeed: hasChainSeed || hasLatest,
     handoffRedirect,
+    pendingChain,
     uploadedImages: findUploadedImages(brainDir),
     trajectory,
   };
@@ -1851,7 +1913,7 @@ export function buildStatusSnapshot({ conversationId = null, includeSubagents = 
   };
 }
 
-export function buildFreshChainSeed(convId, { cwd = '' } = {}) {
+export function buildFreshChainSeed(convId, { cwd = '', include = {} } = {}) {
   if (!convId || /[/\\]|\.\./.test(convId)) {
     throw new Error('Invalid conversationId.');
   }
@@ -1864,40 +1926,57 @@ export function buildFreshChainSeed(convId, { cwd = '' } = {}) {
     throw new Error('Refusing to chain handoff from inside a subagent conversation.');
   }
 
+  const hasCustomFilter = Object.values(include).some((v) => v === false);
   const chainSeedFile = join(brainDir, 'handoff-chain-seed.md');
   const latestFile = join(brainDir, 'handoff-latest.md');
   const tpMtime = statSync(tp).mtimeMs;
-  const latestExists = existsSync(latestFile);
-  const latestMtime = latestExists ? statSync(latestFile).mtimeMs : 0;
+  const freshDraft = include.summary !== false && isDraftFresh(brainDir, tp);
+  const latestMtime = freshDraft ? statSync(latestFile).mtimeMs : 0;
 
-  // Only reuse handoff-chain-seed.md when strictly fresher than both transcript and handoff-latest.md
-  if (existsSync(chainSeedFile)) {
+  // Reuse handoff-chain-seed.md only when no custom filter is set and strictly fresher than transcript
+  if (!hasCustomFilter && existsSync(chainSeedFile)) {
     const seedMtime = statSync(chainSeedFile).mtimeMs;
     if (seedMtime >= tpMtime && seedMtime >= latestMtime) {
       const seedTxt = readFileSync(chainSeedFile, 'utf-8').trim();
       if (seedTxt) {
-        return { hasModelHandoff: latestExists, chars: seedTxt.length, seed: seedTxt, reused: true };
+        const meta = readChainMeta(tp, brainDir);
+        return {
+          hasModelHandoff: freshDraft,
+          chars: seedTxt.length,
+          seed: seedTxt,
+          reused: true,
+          rootConversationId: meta.rootConversationId || convId,
+          handoffNum: Number(meta.handoffNum || 0) + 1,
+        };
       }
     }
   }
 
   const cfg = loadConfig();
   const parsed = parseTranscriptFull(tp, cfg);
-  const gitState = cwd ? collectGitState(cwd) : '';
-  const recorded = formatRecordedBlock(parsed, gitState, brainDir, cfg, { saveArchive: true, includeSkillBodies: false });
+  const effectiveCwd = include.git === false ? '' : cwd || inferFallbackCwd(parsed);
+  const gitState = effectiveCwd ? collectGitState(effectiveCwd) : '';
+  const recorded = formatRecordedBlock(parsed, gitState, brainDir, cfg, {
+    saveArchive: true,
+    includeSkillBodies: false,
+    include,
+  });
   const priorNum = Number(parsed.handoffNum || 0);
-  const handoffNum = priorNum + 1;
+  let handoffNum = priorNum + 1;
+  while (existsSync(join(brainDir, `handoff-${handoffNum}.md`))) handoffNum++;
+  const archivePath = join(brainDir, `handoff-${handoffNum}.md`);
   const rootConv = parsed.rootConversationId || convId;
   const lineagePath = join(brainDir, 'handoff-lineage.json');
   const earlierHandoffs = findEarlierHandoffs(brainDir, parsed.earlierHandoffs);
+  if (!earlierHandoffs.includes(archivePath)) earlierHandoffs.push(archivePath);
 
   const lineageData = {
     handoffNum,
     rootConversationId: rootConv,
     sourceConversationId: convId,
     transcriptChain: parsed.transcriptChain.length ? parsed.transcriptChain : [parsed.fullTranscriptPath],
-    userMessages: parsed.userMessages,
-    skillsLoaded: parsed.skillsLoaded,
+    userMessages: include.messages === false ? [] : parsed.userMessages,
+    skillsLoaded: include.skills === false ? [] : parsed.skillsLoaded,
     approvedPlan: parsed.approvedPlan || '',
     approvedPlanPath: parsed.approvedPlanPath || '',
     taskList: parsed.taskList || [],
@@ -1906,26 +1985,38 @@ export function buildFreshChainSeed(convId, { cwd = '' } = {}) {
   };
   writeFileSync(lineagePath, JSON.stringify(lineageData, null, 2) + '\n', 'utf-8');
 
-  const modelHandoff = latestExists ? readFileSync(latestFile, 'utf-8').trim() : '';
+  const modelHandoff = freshDraft ? readFileSync(latestFile, 'utf-8').trim() : '';
   const nowUtc = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const curTokens = Number(parsed.latestTokens || 0);
   const tailBlock = modelHandoff
     ? `\n\n---\n\n## The Handoff (written by the previous context)\n\n${modelHandoff}\n`
-    : '\n\n---\n\nContinue seamlessly from the verbatim user messages, plan, task checklist, and last reply above. Confirm briefly where things stand and pick up the next step.\n';
+    : '\n\n---\n\nContinue seamlessly from the recorded context above. Confirm briefly where things stand and pick up the next step.\n';
 
   const seedTxt =
     `<!-- handoff-lineage: ${lineagePath} -->\n` +
     'This session continues earlier work from a Context Handoff transfer.\n' +
     `- Root conversation: \`${rootConv}\` | Source: \`${convId}\`\n` +
-    `- Handoff #${handoffNum}, created ${nowUtc} at ~${curTokens.toLocaleString('en-US')} tokens (${Math.floor(curTokens / 1000)}k)\n\n` +
+    `- Handoff #${handoffNum}, created ${nowUtc} at ~${curTokens.toLocaleString('en-US')} tokens (${Math.floor(curTokens / 1000)}k)\n` +
+    `- Archived at: \`${archivePath}\`\n\n` +
     'You are the same assistant continuing the same work for the same user. ' +
     'Auto-continue immediately: execute **Next step** below without waiting for the user to revive you ' +
     '(only pause if Next step explicitly says to wait for the user, in which case state briefly where things stand). ' +
     'Do not recap or expose this internal handoff wrapper.\n\n' +
     `${recorded}${tailBlock}`;
 
+  writeFileSync(archivePath, seedTxt, 'utf-8');
   writeFileSync(chainSeedFile, seedTxt, 'utf-8');
-  return { hasModelHandoff: Boolean(modelHandoff), chars: seedTxt.length, seed: seedTxt, reused: false };
+  return {
+    hasModelHandoff: Boolean(modelHandoff),
+    chars: seedTxt.length,
+    seed: seedTxt,
+    reused: false,
+    handoffNum,
+    rootConversationId: rootConv,
+    archivePath,
+    model: parsed.model || 'pro',
+    curTokens,
+  };
 }
 
 export function findHopSubagents(transcriptPath) {

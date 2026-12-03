@@ -389,6 +389,21 @@
   };
 
   let historyOpen = false;
+  let quickCustomizeOpen = false;
+  const quickInclude = {
+    messages: true,
+    files: true,
+    git: true,
+    skills: true,
+    commands: true,
+  };
+  const QUICK_OPTS = [
+    ['messages', 'Messages'],
+    ['files', 'Files'],
+    ['git', 'Git'],
+    ['skills', 'Skills'],
+    ['commands', 'Commands'],
+  ];
 
   function renderMonitor(snap) {
     const act = snap.active;
@@ -422,36 +437,45 @@
 
     const hasDraft = Boolean(act.hasLatestHandoff);
     const urgent = act.stage === 'soft' || act.stage === 'firm';
+    const isRunning = act.runState === 'running' || act.runState === 'cancelling';
     const disabled = act.isSubagent || busyAction;
+    const msgDisabled = disabled || isRunning;
+    const elevateQuick = !act.isSubagent && (isRunning || act.windowPct >= 95);
+    const autoResumeOn = snap.config ? Boolean(snap.config.autoContinueAfterCompaction) : true;
 
     const pres = act.trajectory?.preserved;
     const presParts = [];
     if (pres?.messages) presParts.push(`<strong>${pres.messages}</strong> ${pres.messages === 1 ? 'message' : 'messages'}`);
     if (pres?.files) presParts.push(`<strong>${pres.files}</strong> ${pres.files === 1 ? 'file' : 'files'}`);
     if (pres?.skills) presParts.push(`<strong>${pres.skills}</strong> ${pres.skills === 1 ? 'skill' : 'skills'}`);
-    const presTip = 'Carried on Compact or Move: full chain messages & skill paths, plus files touched in this hop';
+    const presTip = 'Carried on Compact or Hand off: full chain messages & skill paths, plus files touched in this hop';
 
     const allEvs = (snap.recentEvents || []).filter(
       (e) => !e.conversationId || e.conversationId === act.conversationId,
     );
-    const listEvs = (allEvs.length ? allEvs : (snap.recentEvents || [])).slice(0, 12);
+    const listEvs = allEvs.slice(0, 12);
     const latestEv = listEvs.length ? describeEvent(listEvs[0]) : null;
 
-    const stageBadge = hasDraft
+    const handoffBadge = hasDraft
       ? '<span class="wf-tag is-ok">Draft ready</span>'
-      : urgent
+      : urgent && !isRunning
       ? '<span class="wf-tag is-accent">Recommended</span>'
       : '';
 
-    const stageTitle = hasDraft ? 'Refresh staged handoff' : 'Stage handoff';
-    const stageDesc = hasDraft
-      ? '8-section summary is ready and will be carried into Compact or a new chat.'
-      : 'Write an 8-section summary of decisions & next steps without leaving this chat.';
+    const handoffDesc = isRunning
+      ? 'Agent is currently working — wait for the turn to finish, or use Quick transfer below.'
+      : hasDraft
+      ? 'Launch a fresh chained chat immediately using your ready 8-section summary + full record.'
+      : 'Write an 8-section summary of decisions & next steps, start a fresh chained chat, and switch over.';
 
-    const compactDesc = 'Run /compact to free context here, then auto-resume with your messages & files.';
-    const transferDesc = hasDraft
-      ? 'Start a fresh chat carrying your staged summary, messages, touched files, and git state.'
-      : 'Start a fresh chat carrying your messages, touched files, git state, and staged summary.';
+    const compactDesc = autoResumeOn
+      ? 'Run /compact to free context here, then auto-resume with your messages & files.'
+      : 'Run /compact to free context here and restore your messages & files.';
+
+    const selectedQuickLabels = QUICK_OPTS.filter(([k]) => quickInclude[k]).map(([, lbl]) => lbl.toLowerCase());
+    const quickSummary = selectedQuickLabels.length
+      ? selectedQuickLabels.join(', ')
+      : 'bare transfer (lineage link only)';
 
     $('monitor-root').innerHTML = `
       <!-- ZONE 1: UNIFIED TELEMETRY INSTRUMENT -->
@@ -522,12 +546,12 @@
           <div class="stat-cell">
             <div class="stat-k">Compactions</div>
             <div class="stat-v num">${act.compactions}</div>
-            <div class="stat-s">${hasDraft ? 'draft staged' : 'auto-resume on'}</div>
+            <div class="stat-s">${hasDraft ? 'draft ready' : autoResumeOn ? 'auto-resume on' : 'auto-resume off'}</div>
           </div>
         </div>
       </section>
 
-      <!-- ZONE 2: UNIFIED HANDOFF & RECOVERY ACTIONS -->
+      <!-- ZONE 2: 2+1 HANDOFF & RECOVERY ACTIONS -->
       <section class="workflow" aria-label="Handoff and recovery actions">
         <div class="zone-head">
           <h2 class="zone-title">Handoff &amp; Recovery</h2>
@@ -543,19 +567,19 @@
             ? '<div class="subagent-note">Subagent session — handoff controls are disabled here.</div>'
             : `
           <div class="action-list">
-            <button type="button" class="action-row ${urgent && !hasDraft ? 'is-recommended' : ''} ${hasDraft ? 'is-staged' : ''}" id="btn-prepare" ${disabled ? 'disabled' : ''}>
-              <div class="wf-icon ${hasDraft ? 'is-ok' : ''}">${hasDraft ? ICONS.check : ICONS.handoff}</div>
+            <button type="button" class="action-row ${urgent && !isRunning ? 'is-recommended' : ''} ${hasDraft ? 'is-staged' : ''}" id="btn-handoff" ${hasDraft ? (disabled ? 'disabled' : '') : (msgDisabled ? 'disabled' : '')}>
+              <div class="wf-icon ${hasDraft ? 'is-ok' : ''}">${hasDraft ? ICONS.check : ICONS.newChat}</div>
               <div class="wf-copy">
                 <div class="wf-row">
-                  <span class="wf-name">${stageTitle}</span>
-                  ${stageBadge}
+                  <span class="wf-name">Hand off to new chat</span>
+                  ${handoffBadge}
                 </div>
-                <p class="wf-desc">${stageDesc}</p>
+                <p class="wf-desc">${handoffDesc}</p>
               </div>
               <span class="wf-end">${ICONS.chevron}</span>
             </button>
 
-            <button type="button" class="action-row" id="btn-compact" ${disabled ? 'disabled' : ''}>
+            <button type="button" class="action-row" id="btn-compact" ${msgDisabled ? 'disabled' : ''}>
               <div class="wf-icon">${ICONS.compact}</div>
               <div class="wf-copy">
                 <div class="wf-row">
@@ -565,63 +589,70 @@
               </div>
               <span class="wf-end">${ICONS.chevron}</span>
             </button>
+          </div>
 
-            <button type="button" class="action-row ${hasDraft ? 'is-recommended' : ''}" id="btn-chain" ${disabled ? 'disabled' : ''}>
-              <div class="wf-icon">${ICONS.newChat}</div>
-              <div class="wf-copy">
-                <div class="wf-row">
-                  <span class="wf-name">Move to a new chat</span>
-                  ${hasDraft ? '<span class="wf-tag is-accent">Recommended</span>' : ''}
-                </div>
-                <p class="wf-desc">${transferDesc}</p>
-              </div>
-              <span class="wf-end">${ICONS.chevron}</span>
-            </button>
+          <div class="quick-box ${elevateQuick ? 'is-elevated' : ''}">
+            <div class="quick-bar">
+              <button type="button" class="quick-trigger" id="btn-quick-transfer" ${disabled ? 'disabled' : ''}>
+                <span class="quick-title">Quick transfer <span class="quick-sub-lbl">(no AI summary)</span></span>
+                <span class="quick-meta" id="quick-meta-text">Instant jump · ${esc(quickSummary)}</span>
+              </button>
+              <button type="button" class="quick-cust-btn ${quickCustomizeOpen ? 'is-open' : ''}" id="btn-quick-customize" aria-expanded="${quickCustomizeOpen ? 'true' : 'false'}">Customize</button>
+            </div>
+            <div class="quick-opts ${quickCustomizeOpen ? '' : 'hidden'}" id="quick-opts-tray">
+              ${QUICK_OPTS.map(
+                ([key, lbl]) => `<button type="button" class="quick-pill ${quickInclude[key] ? 'is-on' : ''}" data-quick-opt="${key}" aria-pressed="${quickInclude[key] ? 'true' : 'false'}">${lbl}</button>`,
+              ).join('')}
+            </div>
           </div>
         `
         }
       </section>
 
-      <!-- BOTTOM RAIL: COLLAPSIBLE HISTORY DISCLOSURE -->
+      <!-- BOTTOM RAIL: CONSISTENT COLLAPSIBLE HISTORY DISCLOSURE -->
       <footer class="history-rail" aria-label="Session history">
+        <button type="button" class="history-toggle ${historyOpen && listEvs.length ? 'is-open' : ''} ${!listEvs.length ? 'is-empty' : ''}" id="btn-toggle-history" aria-expanded="${historyOpen && listEvs.length ? 'true' : 'false'}" ${!listEvs.length ? 'disabled' : ''}>
+          <span class="history-summary">
+            <span class="tl-dot ${latestEv ? esc(latestEv.kind) : 'neutral'}"></span>
+            ${
+              latestEv
+                ? `<span class="history-last">${esc(latestEv.label)}${latestEv.detail ? ` <span class="tl-detail num">${esc(latestEv.detail)}</span>` : ''}</span>
+                   <span class="tl-time num">· ${fmtAgo(listEvs[0].ts)}</span>`
+                : '<span class="history-last">No compaction or threshold events yet</span>'
+            }
+          </span>
+          <span class="history-right num">
+            <span>History (${listEvs.length})</span>
+            ${listEvs.length ? '<svg class="history-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg>' : ''}
+          </span>
+        </button>
         ${
           listEvs.length
-            ? `<button type="button" class="history-toggle ${historyOpen ? 'is-open' : ''}" id="btn-toggle-history" aria-expanded="${historyOpen ? 'true' : 'false'}">
-                <span class="history-summary">
-                  <span class="tl-dot ${esc(latestEv.kind)}"></span>
-                  <span class="history-last">${esc(latestEv.label)}${latestEv.detail ? ` <span class="tl-detail num">${esc(latestEv.detail)}</span>` : ''}</span>
-                  <span class="tl-time num">· ${fmtAgo(listEvs[0].ts)}</span>
-                </span>
-                <span class="history-right num">
-                  <span>History (${listEvs.length})</span>
-                  <svg class="history-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg>
-                </span>
-              </button>
-              ${
-                historyOpen
-                  ? `<div class="history-drawer">${listEvs
-                      .map((e) => {
-                        const d = describeEvent(e);
-                        return `<div class="tl-row">
-                          <span class="tl-rail"><span class="tl-dot ${esc(d.kind)}"></span></span>
-                          <div class="tl-body">
-                            <span class="tl-lbl">${esc(d.label)}</span>
-                            ${d.detail ? `<span class="tl-detail num">${esc(d.detail)}</span>` : ''}
-                          </div>
-                          <span class="tl-time num">${fmtAgo(e.ts)}</span>
-                        </div>`;
-                      })
-                      .join('')}</div>`
-                  : ''
-              }`
-            : '<div class="history-empty">No compaction or threshold events recorded yet.</div>'
+            ? `<div class="history-drawer ${historyOpen ? '' : 'hidden'}" id="history-drawer">${listEvs
+                .map((e) => {
+                  const d = describeEvent(e);
+                  return `<div class="tl-row">
+                    <span class="tl-rail"><span class="tl-dot ${esc(d.kind)}"></span></span>
+                    <div class="tl-body">
+                      <span class="tl-lbl">${esc(d.label)}</span>
+                      ${d.detail ? `<span class="tl-detail num">${esc(d.detail)}</span>` : ''}
+                    </div>
+                    <span class="tl-time num">${fmtAgo(e.ts)}</span>
+                  </div>`;
+                })
+                .join('')}</div>`
+            : ''
         }
       </footer>
     `;
 
     $('btn-toggle-history')?.addEventListener('click', () => {
+      if (!listEvs.length) return;
       historyOpen = !historyOpen;
-      renderMonitor(lastSnapshot);
+      const btn = $('btn-toggle-history');
+      btn?.classList.toggle('is-open', historyOpen);
+      btn?.setAttribute('aria-expanded', String(historyOpen));
+      $('history-drawer')?.classList.toggle('hidden', !historyOpen);
     });
 
     bindTrajectoryHover(act);
@@ -1130,6 +1161,92 @@
   }
 
   let lastRedirectTarget = '';
+  let lastPendingChainTs = 0;
+
+  async function executeSidecarTransfer(act, include = {}) {
+    if (!sc?.agent || busyAction) return;
+    busyAction = true;
+    renderMonitor(lastSnapshot);
+    try {
+      const seedRes = await sc.fetch('/api/chain-seed', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: act.conversationId, cwd: activeWorkspaceCwd, include }),
+      });
+      const seedData = await seedRes.json();
+      if (!seedRes.ok || !seedData.seed) {
+        throw new Error(seedData.error || 'Failed to build handoff seed.');
+      }
+
+      let projectId = '';
+      try {
+        const md = await sc.agent.getConversationMetadata(act.conversationId);
+        const metaEvent = md?.response?.conversationMetadata || md?.response?.conversation_metadata;
+        const meta = metaEvent?.metadata;
+        projectId = meta?.projectId || meta?.project_id || '';
+      } catch {
+        projectId = '';
+      }
+
+      const createRes = await sc.fetch('/_sidecar/new-conversation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: seedData.seed,
+          model: act.model && act.model !== 'unknown' ? act.model : 'pro',
+          projectId,
+        }),
+      });
+      const created = await createRes.json();
+      if (!createRes.ok || created?.error) {
+        throw new Error(created?.error || `HTTP ${createRes.status}`);
+      }
+      const newId =
+        created?.conversationId ||
+        created?.conversation_id ||
+        created?.id ||
+        created?.conversation?.id ||
+        '';
+      if (newId) {
+        // Await grouping/title/archiving/telemetry before switching tabs so webview reload never aborts it
+        try {
+          await Promise.race([
+            sc.fetch('/api/group-chain', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                sourceId: act.conversationId,
+                targetId: newId,
+                rootId: seedData.rootConversationId || act.rootConversationId || act.conversationId,
+                handoffNum: seedData.handoffNum || 1,
+                archivePath: seedData.archivePath || '',
+                model: seedData.model || act.model || '',
+                curTokens: seedData.curTokens || act.latestTokens || 0,
+              }),
+            }),
+            new Promise((r) => setTimeout(r, 3500)),
+          ]);
+        } catch {
+          // ignore
+        }
+      }
+      const kind = seedData.hasModelHandoff ? '8-section handoff + full record' : 'quick transfer';
+      if (newId && sc.ui?.toggleConversation) {
+        showToast('ok', `Started fresh chat (${newId.slice(0, 8)}) with ${kind}.`, {
+          label: 'Open chat',
+          onClick: () => sc.ui.toggleConversation(newId),
+        });
+        sc.ui.toggleConversation(newId);
+      } else {
+        showToast('ok', `Started fresh chat with ${kind}.`);
+      }
+    } catch (err) {
+      showToast('err', `Could not start new chat: ${err.message || err}`);
+    } finally {
+      busyAction = false;
+      renderMonitor(lastSnapshot);
+    }
+  }
 
   function renderAll(snap) {
     lastSnapshot = snap;
@@ -1151,6 +1268,18 @@
       showToast('ok', `Handed off — switching to fresh chat (${redir.targetId.slice(0, 8)}).`);
       sc.ui.toggleConversation(redir.targetId);
     }
+    // Auto-pickup Mode A exit-4 fallback (sandbox proxy blocked terminal HTTP)
+    const pending = snap.active?.pendingChain;
+    if (
+      pending?.createdAt &&
+      !viewingOther &&
+      !busyAction &&
+      pending.createdAt !== lastPendingChainTs
+    ) {
+      lastPendingChainTs = pending.createdAt;
+      showToast('info', 'Completing handoff via sidecar…');
+      void executeSidecarTransfer(snap.active, { summary: true });
+    }
     renderMonitor(snap);
     renderArchives(snap);
     renderSessions(snap);
@@ -1161,16 +1290,20 @@
   }
 
   function bindActionButtons(act) {
-    $('btn-prepare')?.addEventListener('click', async () => {
+    $('btn-handoff')?.addEventListener('click', async () => {
       if (!sc?.agent) return;
+      if (act.hasLatestHandoff) {
+        await executeSidecarTransfer(act, { summary: true });
+        return;
+      }
       busyAction = true;
       renderMonitor(lastSnapshot);
       try {
         await sc.agent.sendMessage(
-          'Please run the `handoff` skill with `--for-compact` to stage a validated 8-section handoff draft so we can cleanly compact or continue in a fresh chat.',
+          'Please run the `handoff` skill (Mode A) to write a validated 8-section handoff and transfer directly into a fresh chained conversation.',
           act.conversationId,
         );
-        showToast('ok', 'Requested a handoff draft in this conversation.');
+        showToast('ok', 'Handing off to a fresh chat…');
       } catch (err) {
         showToast('err', `Could not send message: ${err.message || err}`);
       } finally {
@@ -1194,73 +1327,30 @@
       }
     });
 
-    $('btn-chain')?.addEventListener('click', async () => {
-      if (!sc?.agent) return;
-      busyAction = true;
-      renderMonitor(lastSnapshot);
-      try {
-        const seedRes = await sc.fetch('/api/chain-seed', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ conversationId: act.conversationId, cwd: activeWorkspaceCwd }),
-        });
-        const seedData = await seedRes.json();
-        if (!seedRes.ok || !seedData.seed) {
-          throw new Error(seedData.error || 'Failed to build handoff seed.');
-        }
+    $('btn-quick-transfer')?.addEventListener('click', async () => {
+      await executeSidecarTransfer(act, { ...quickInclude, summary: false });
+    });
 
-        let projectId = '';
-        try {
-          const md = await sc.agent.getConversationMetadata(act.conversationId);
-          const metaEvent = md?.response?.conversationMetadata || md?.response?.conversation_metadata;
-          const meta = metaEvent?.metadata;
-          projectId = meta?.projectId || meta?.project_id || '';
-        } catch {
-          projectId = '';
-        }
+    $('btn-quick-customize')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      quickCustomizeOpen = !quickCustomizeOpen;
+      const btn = $('btn-quick-customize');
+      btn?.classList.toggle('is-open', quickCustomizeOpen);
+      btn?.setAttribute('aria-expanded', String(quickCustomizeOpen));
+      $('quick-opts-tray')?.classList.toggle('hidden', !quickCustomizeOpen);
+    });
 
-        const createRes = await sc.fetch('/_sidecar/new-conversation', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            message: seedData.seed,
-            model: act.model && act.model !== 'unknown' ? act.model : 'pro',
-            projectId,
-          }),
-        });
-        const created = await createRes.json();
-        if (!createRes.ok || created?.error) {
-          throw new Error(created?.error || `HTTP ${createRes.status}`);
-        }
-        const newId =
-          created?.conversationId ||
-          created?.conversation_id ||
-          created?.id ||
-          created?.conversation?.id ||
-          '';
-        if (newId) {
-          void sc.fetch('/api/group-chain', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ sourceId: act.conversationId, targetId: newId }),
-          }).catch(() => {});
-        }
-        const kind = seedData.hasModelHandoff ? 'staged handoff + verbatim record' : 'verbatim record';
-        if (newId && sc.ui?.toggleConversation) {
-          showToast('ok', `Started fresh chat (${newId.slice(0, 8)}) with ${kind}.`, {
-            label: 'Open chat',
-            onClick: () => sc.ui.toggleConversation(newId),
-          });
-          sc.ui.toggleConversation(newId);
-        } else {
-          showToast('ok', `Started fresh chat with ${kind}.`);
-        }
-      } catch (err) {
-        showToast('err', `Could not start new chat: ${err.message || err}`);
-      } finally {
-        busyAction = false;
-        renderMonitor(lastSnapshot);
-      }
+    document.querySelectorAll('[data-quick-opt]').forEach((pill) => {
+      pill.addEventListener('click', () => {
+        const key = pill.getAttribute('data-quick-opt');
+        if (!key || !(key in quickInclude)) return;
+        quickInclude[key] = !quickInclude[key];
+        pill.classList.toggle('is-on', quickInclude[key]);
+        pill.setAttribute('aria-pressed', String(quickInclude[key]));
+        const lbls = QUICK_OPTS.filter(([k]) => quickInclude[k]).map(([, l]) => l.toLowerCase());
+        const metaEl = $('quick-meta-text');
+        if (metaEl) metaEl.textContent = `Instant jump · ${lbls.length ? lbls.join(', ') : 'bare transfer (lineage link only)'}`;
+      });
     });
   }
 

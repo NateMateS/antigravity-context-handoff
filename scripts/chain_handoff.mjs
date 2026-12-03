@@ -272,10 +272,27 @@ async function main() {
     console.log(`LINEAGE=${lineagePath}`);
     console.error(`ERROR: ${err.message}`);
     if (String(err.message).includes('not allowed for HTTP') || String(err.message).includes('HTTP 403')) {
+      try {
+        writeFileSync(
+          join(artifactDir, 'handoff-pending-chain.json'),
+          JSON.stringify({
+            sourceId: convId,
+            rootId: rootConv,
+            title,
+            model: targetModel,
+            handoffNum,
+            archivePath,
+            createdAt: Date.now(),
+          }) + '\n',
+          'utf-8',
+        );
+      } catch {
+        // ignore
+      }
       console.error(
         'FALLBACK: Terminal HTTP proxy blocked localhost ConversationService. ' +
-          'Everything is staged in LATEST and handoff-chain-seed.md — open Context Handoff side pane ' +
-          'to click Chain -> New Chat (uses unsandboxed sidecar API), or run `/compact` right here.',
+          'Queued handoff-pending-chain.json for automatic pickup by the Context Handoff side pane ' +
+          '(or click Hand off to new chat / run `/compact` right here).',
       );
     }
     return 4;
