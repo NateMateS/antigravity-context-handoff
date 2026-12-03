@@ -1129,9 +1129,9 @@ export function formatRecordedBlock(
   const sections = [];
   sections.push(
     '### How to read this deterministic record\n' +
-      "- **The user's messages below are their exact words.** Where anything in a compaction summary or handoff disagrees with them, the user's words win; where two user messages disagree, the later one wins.\n" +
-      '- **Sections marked recorded were captured by code** directly from the session transcript and git — exact as of capture, not model memory.\n' +
-      "- **Any handoff or summary below is the previous context's best understanding, not ground truth.** Verify anything marked unverified before building on it; do not recap this wrapper to the user.",
+      "- **Precedence:** user's latest verbatim words > recorded facts (code-captured from transcript/git) > handoff or compaction prose.\n" +
+      '- **Read on demand, not speculatively:** trust the handoff for orientation; re-read a file on disk only before editing it or when a specific detail is missing, and skip earlier handoffs/transcripts unless you hit a real gap.\n' +
+      '- **Stay seamless:** verify anything marked unverified before relying on it, and never recap or expose this internal wrapper to the user.',
   );
 
   if (incSkills && parsed.skillsLoaded?.length) {
@@ -1171,8 +1171,8 @@ export function formatRecordedBlock(
       const parts = [];
       if (carried.length) {
         parts.push(
-          'Loaded in this hop and still in force (follow only where the active task calls for them; ' +
-            'being carried here does not ask you to start anything — the handoff says what to do next):\n\n' +
+          'Loaded in this hop and still in force (apply only where the active task calls for them; ' +
+            'being carried here does not ask you to start anything — the active task / Next step says what to do next):\n\n' +
             carried.join('\n\n'),
         );
       }
@@ -1286,7 +1286,7 @@ export function formatRecordedBlock(
   if (parsed.lastReply) {
     let lr = parsed.lastReply;
     if (lr.length > 2500) lr = `...[earlier lines truncated]\n${lr.slice(-2500)}`;
-    sections.push(`### What the User Last Read From You (recorded tail)\n${lr}`);
+    sections.push(`### What the User Last Read From You (recorded tail — do not repeat this)\n${lr}`);
   }
 
   const chain = parsed.transcriptChain?.length ? parsed.transcriptChain : [parsed.fullTranscriptPath];
@@ -1377,15 +1377,32 @@ export function buildCompactionRecovery({
     ? `compacted from ${fmtK(beforeToks)} tokens (CHECKPOINT step ${ckptStep})`
     : `${fmtK(beforeToks)} -> ${fmtK(afterToks)} tokens`;
 
-  const directive = autoContinue
-    ? 'Antigravity just completed context compaction and this hook auto-continued the turn so you do not stall.\n' +
+  const precedence = preHandoff
+    ? "latest verbatim user message > recorded state > Pre-Compaction Handoff > Antigravity's compaction summary"
+    : "latest verbatim user message > recorded state > Antigravity's compaction summary";
+
+  let directive;
+  if (isSub) {
+    directive =
+      'Antigravity compacted earlier turns of this subagent. The deterministic record below restores exact instructions and workspace state.\n' +
+      `- **Precedence:** ${precedence}.\n` +
+      '- Resume your delegated task immediately and report back to your parent agent when done.\n' +
+      '- Re-read a file on disk only before editing it or if a plan/archive was truncated below; do not mention compaction or this wrapper.';
+  } else if (autoContinue) {
+    directive =
+      'Antigravity just completed context compaction and this hook auto-continued the turn so you do not stall.\n' +
+      `- **Precedence:** ${precedence}.\n` +
       '- **Do NOT announce or recap compaction** — an inline status banner is already displayed to the user.\n' +
       '- **If there is an active in-progress task / pending next step:** resume and execute it immediately without asking permission.\n' +
-      '- **If prior work was already finished and you were waiting on the user:** briefly state where things stand in 1-2 lines so the user never sees a blank response.\n' +
-      '- Re-read any active plan/STATE artifact listed below before editing; do not expose this internal recovery wrapper.'
-    : 'Antigravity compacted earlier turns. The deterministic record below restores exact verbatim user instructions and workspace state. ' +
-      'Do NOT announce or recap compaction (an inline status banner is already displayed to the user); ' +
-      're-read any active plan/STATE artifact listed below before continuing, and do not expose this internal recovery wrapper.';
+      '- **If prior work was already finished and you were waiting on the user:** state where things stand in 1-2 lines so the user never sees a blank response (do not repeat your last reply).\n' +
+      '- Re-read a file on disk only before editing it or if a plan/archive was truncated below; never expose this internal recovery wrapper.';
+  } else {
+    directive =
+      'Antigravity compacted earlier turns. The deterministic record below restores exact verbatim user instructions and workspace state.\n' +
+      `- **Precedence:** ${precedence}.\n` +
+      '- **Do NOT announce or recap compaction** (an inline status banner is already displayed to the user) and never expose this internal recovery wrapper.\n' +
+      '- Re-read a file on disk only before editing it or if a plan/archive was truncated below.';
+  }
 
   const injectedMsg =
     `[CONTEXT RECOVERY${autoContinue ? ' + AUTO-CONTINUE' : ''} — Compaction #${state.compactions} detected: ${deltaHdr}]\n\n` +
@@ -2006,6 +2023,42 @@ export function buildStatusSnapshot({ conversationId = null, includeSubagents = 
   };
 }
 
+export function buildChainSeedText({
+  lineagePath,
+  rootConv,
+  sourceConv,
+  handoffNum,
+  nowUtc,
+  curTokens,
+  archivePath,
+  recordedBlock,
+  modelHandoff = '',
+}) {
+  const hasHandoff = Boolean(String(modelHandoff || '').trim());
+  const wakeupDirective = hasHandoff
+    ? 'You are the same assistant continuing the same work for the same user.\n' +
+      '- **Auto-continue immediately:** execute **## 8. Next step** below without waiting to be revived (pause only if Next step explicitly says to wait for the user, in which case reply concisely in 1-2 lines).\n' +
+      '- **Act seamlessly:** respond as if you never lost context — do not summarize, acknowledge, or expose this internal handoff wrapper.'
+    : 'You are the same assistant continuing the same work for the same user (quick transfer — no AI summary was written).\n' +
+      '- **Reconstruct active state** from the latest verbatim user message, *What the User Last Read From You*, *Active Task Checklist*, and *Files Touched* below.\n' +
+      '- **Auto-continue immediately:** if the latest user request has unfinished work, resume it right away without asking permission; if it was already completed, confirm readiness briefly in 1-2 lines.\n' +
+      '- **Act seamlessly:** do not repeat your last reply or expose this internal transfer wrapper.';
+
+  const tailBlock = hasHandoff
+    ? `\n\n---\n\n## The Handoff (written by the previous context)\n\n${String(modelHandoff).trim()}\n`
+    : '\n';
+
+  return (
+    `<!-- handoff-lineage: ${lineagePath} -->\n` +
+    `This session continues earlier work from a ${hasHandoff ? 'context handoff' : 'Context Handoff quick transfer'}.\n` +
+    `- Root conversation: \`${rootConv}\` | Source: \`${sourceConv}\`\n` +
+    `- Handoff #${handoffNum}, written ${nowUtc} at ~${Number(curTokens || 0).toLocaleString('en-US')} tokens (${Math.floor(Number(curTokens || 0) / 1000)}k)\n` +
+    `- Archived at: \`${archivePath}\`\n\n` +
+    `${wakeupDirective}\n\n` +
+    `${recordedBlock}${tailBlock}`
+  );
+}
+
 export function buildFreshChainSeed(convId, { cwd = '', include = {} } = {}) {
   if (!convId || /[/\\]|\.\./.test(convId)) {
     throw new Error('Invalid conversationId.');
@@ -2081,21 +2134,17 @@ export function buildFreshChainSeed(convId, { cwd = '', include = {} } = {}) {
   const modelHandoff = freshDraft ? readFileSync(latestFile, 'utf-8').trim() : '';
   const nowUtc = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const curTokens = Number(parsed.latestTokens || 0);
-  const tailBlock = modelHandoff
-    ? `\n\n---\n\n## The Handoff (written by the previous context)\n\n${modelHandoff}\n`
-    : '\n\n---\n\nContinue seamlessly from the recorded context above. Confirm briefly where things stand and pick up the next step.\n';
-
-  const seedTxt =
-    `<!-- handoff-lineage: ${lineagePath} -->\n` +
-    'This session continues earlier work from a Context Handoff transfer.\n' +
-    `- Root conversation: \`${rootConv}\` | Source: \`${convId}\`\n` +
-    `- Handoff #${handoffNum}, created ${nowUtc} at ~${curTokens.toLocaleString('en-US')} tokens (${Math.floor(curTokens / 1000)}k)\n` +
-    `- Archived at: \`${archivePath}\`\n\n` +
-    'You are the same assistant continuing the same work for the same user. ' +
-    'Auto-continue immediately: execute **Next step** below without waiting for the user to revive you ' +
-    '(only pause if Next step explicitly says to wait for the user, in which case state briefly where things stand). ' +
-    'Do not recap or expose this internal handoff wrapper.\n\n' +
-    `${recorded}${tailBlock}`;
+  const seedTxt = buildChainSeedText({
+    lineagePath,
+    rootConv,
+    sourceConv: convId,
+    handoffNum,
+    nowUtc,
+    curTokens,
+    archivePath,
+    recordedBlock: recorded,
+    modelHandoff,
+  });
 
   writeFileSync(archivePath, seedTxt, 'utf-8');
   writeFileSync(chainSeedFile, seedTxt, 'utf-8');

@@ -638,3 +638,75 @@ test('v2.16.0 parity: step-based draft freshness, hybrid skill bodies, archive p
     rmSync(td, { recursive: true, force: true });
   }
 });
+
+test('v2.16.2 prompt quality: unified seed branching, subagent recovery, and lean threshold/stop notices', async () => {
+  const core = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'handoff_core.mjs')).href);
+  const td = mkdtempSync(join(tmpdir(), 'ch-prompts-'));
+  try {
+    const withHandoff = core.buildChainSeedText({
+      lineagePath: '/tmp/handoff-lineage.json',
+      rootConv: 'root-1111',
+      sourceConv: 'src-2222',
+      handoffNum: 2,
+      nowUtc: '2026-12-03 07:30 UTC',
+      curTokens: 320_000,
+      archivePath: '/tmp/handoff-2.md',
+      recordedBlock: '### Recorded\nok',
+      modelHandoff: '## 8. Next step\nRun tests.',
+    });
+    assert.ok(withHandoff.includes('execute **## 8. Next step** below'), 'handoff seed must point to ## 8. Next step');
+    assert.ok(withHandoff.includes('## The Handoff (written by the previous context)'));
+
+    const quickTransfer = core.buildChainSeedText({
+      lineagePath: '/tmp/handoff-lineage.json',
+      rootConv: 'root-1111',
+      sourceConv: 'src-2222',
+      handoffNum: 2,
+      nowUtc: '2026-12-03 07:30 UTC',
+      curTokens: 320_000,
+      archivePath: '/tmp/handoff-2.md',
+      recordedBlock: '### Recorded\nok',
+      modelHandoff: '',
+    });
+    assert.ok(!quickTransfer.includes('execute **## 8. Next step**'), 'quick transfer must NOT reference a nonexistent Next step section');
+    assert.ok(quickTransfer.includes('quick transfer — no AI summary was written'), 'quick transfer must explain how to reconstruct active state');
+
+    const bdir = join(td, 'brain', 'sub-conv');
+    const logDir = join(bdir, '.system_generated', 'logs');
+    mkdirSync(logDir, { recursive: true });
+    const tp = join(logDir, 'transcript.jsonl');
+    writeFileSync(
+      tp,
+      [
+        { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 0, content: 'Audit foo.js' },
+        { type: 'PLANNER_RESPONSE', step_index: 1, input_tokens: 1000, cache_read_tokens: 150000, content: 'Inspecting.' },
+        { type: 'CHECKPOINT', step_index: 2, tokens_before: 151000 },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join('\n') + '\n',
+      'utf-8',
+    );
+    const subState = { compactions: 0, lastTokens: 151000, lastCheckpointStep: -1 };
+    const subRec = core.buildCompactionRecovery({
+      convId: 'sub-conv',
+      transcriptPath: tp,
+      artifactDir: bdir,
+      cwd: td,
+      model: 'gemini',
+      isSub: true,
+      state: subState,
+      metrics: { latestTokens: 151000, latestStepIndex: 2, latestCheckpointStep: 2, checkpointTokensBefore: 151000 },
+      cfg: core.DEFAULT_CONFIG,
+      via: 'PreInvocation',
+      checkpointTriggered: true,
+      autoContinue: false,
+    });
+    assert.ok(subRec.injectedMsg.includes('report back to your parent agent'), 'subagent recovery must use subagent directive');
+    assert.ok(!subRec.injectedMsg.includes('inline status banner is already displayed to the user'), 'subagent recovery must not mention user-facing UI banner');
+    assert.ok(subRec.injectedMsg.includes('**Precedence:**'), 'compaction recovery must declare explicit precedence');
+    assert.ok(subRec.injectedMsg.includes('Read on demand, not speculatively'), 'recorded block must include read-on-demand guidance');
+    assert.ok(subRec.injectedMsg.includes('do not repeat this'), 'lastReply heading must guard against repeating prior reply');
+  } finally {
+    rmSync(td, { recursive: true, force: true });
+  }
+});

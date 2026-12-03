@@ -6,8 +6,6 @@
  *    finishes normally (NO_TOOL_CALL) at or past the firm threshold without a recent validated
  *    handoff-latest.md, asks the model ONCE to create the handoff before stopping.
  */
-import { existsSync, statSync } from 'node:fs';
-import { join } from 'node:path';
 import * as core from './handoff_core.mjs';
 
 const ABORT_REASONS = new Set([
@@ -17,16 +15,6 @@ const ABORT_REASONS = new Set([
   'MAX_FORCED_INVOCATIONS',
   'MAX_TOKEN_BUDGET_EXCEEDED',
 ]);
-
-function hasRecentHandoffFile(artifactDir, maxAgeSec = 900) {
-  if (!artifactDir) return false;
-  const p = join(artifactDir, 'handoff-latest.md');
-  try {
-    return existsSync(p) && (Date.now() - statSync(p).mtimeMs) / 1000 <= maxAgeSec;
-  } catch {
-    return false;
-  }
-}
 
 export function runStop(payload) {
   if (payload.continuationActive) return {};
@@ -112,7 +100,7 @@ export function runStop(payload) {
 
   if (cur < firm || cur - baseline < minGrowth) return {};
 
-  if (hasRecentHandoffFile(artifactDir)) {
+  if (core.isDraftFresh(artifactDir, transcriptPath, 900_000, state)) {
     state.stopEnforced = true;
     core.saveStateAtomic(convId, state);
     return {};
@@ -134,10 +122,10 @@ export function runStop(payload) {
     decision: 'continue',
     reason:
       `[CONTEXT HANDOFF ENFORCEMENT] Live context is ${cur.toLocaleString('en-US')} tokens ` +
-      `(past firm threshold ${firm.toLocaleString('en-US')}) and no validated 8-section handoff (\`handoff-latest.md\`) ` +
-      `has been created yet. Before stopping, run the \`handoff\` skill in **Mode A (direct auto-handoff)** to save ` +
-      `\`handoff-latest.md\` and automatically create + start a fresh conversation (falling back to Mode B / ` +
-      `[Context Handoff](sidecar://context-handoff/monitor/) -> **Hand off to new chat** only on exit code 4).`,
+      `(past firm threshold ${firm.toLocaleString('en-US')}) with no fresh validated handoff (\`handoff-latest.md\`). ` +
+      `Before stopping, run the \`handoff\` skill in **Mode A (direct auto-handoff)** to save \`handoff-latest.md\` ` +
+      `and transfer into a fresh conversation (fall back to [Context Handoff](sidecar://context-handoff/monitor/) -> ` +
+      `**Hand off to new chat** only on exit code 4). Do not repeat your previous reply; just run the handoff and link the new chat concisely.`,
   };
 }
 

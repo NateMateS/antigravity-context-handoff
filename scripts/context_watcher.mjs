@@ -132,16 +132,15 @@ export function runHook(payload) {
       });
       injectedMsg =
         `[CONTEXT NOTICE — FIRM THRESHOLD REACHED]\n` +
-        `Live context: ${core.fmtK(cur)} of ${Math.floor(win / 1000)}k window ` +
-        `(cached: ${metrics.latestCached.toLocaleString('en-US')}, new: ${metrics.latestInput.toLocaleString('en-US')}; ` +
-        `firm threshold: ${Math.floor(firm / 1000)}k).\n` +
-        `Do not start new large tasks in this context. Finish only the immediate atomic step ` +
-        `if nearly done, then run the \`handoff\` skill in **Mode A (direct auto-handoff)** to write a validated ` +
-        `8-section handoff and automatically create + start a fresh conversation. If Mode A returns exit code 4 ` +
-        `(localhost blocked), surface ${SIDECAR_PILL} so the user can click **Hand off to new chat** or **Prepare for /compact**.`;
+        `Live context: ${core.fmtK(cur)} of ${Math.floor(win / 1000)}k window (firm threshold: ${Math.floor(firm / 1000)}k).\n` +
+        `Do not start new large tasks in this context. Finish only the immediate atomic step if nearly done, ` +
+        `then run the \`handoff\` skill in **Mode A (direct auto-handoff)** to write a validated 8-section handoff ` +
+        `and automatically transfer into a fresh conversation. Do not mention this notice to the user while finishing the step ` +
+        `(an inline banner is already shown). If Mode A exits with code 4 (localhost blocked), surface ${SIDECAR_PILL} ` +
+        `so the user can click **Hand off to new chat** or run \`/compact\`.`;
       userBanner =
         `**Context Firm Threshold:** \`${Math.floor(cur / 1000)}k / ${Math.floor(win / 1000)}k\` tokens ` +
-        `(firm \`${Math.floor(firm / 1000)}k\`). Good time to run \`/compact\` or hand off · ${SIDECAR_PILL}`;
+        `(firm \`${Math.floor(firm / 1000)}k\`). Good time to hand off or run \`/compact\` · ${SIDECAR_PILL}`;
     } else if (eligible && cur >= soft && !state.softNotified) {
       state.softNotified = true;
       const room = Math.max(0, firm - cur);
@@ -157,16 +156,15 @@ export function runHook(payload) {
       });
       injectedMsg =
         `[CONTEXT NOTICE — SOFT THRESHOLD]\n` +
-        `Live context: ${core.fmtK(cur)} of ${Math.floor(win / 1000)}k window ` +
-        `(cached: ${metrics.latestCached.toLocaleString('en-US')}, new: ${metrics.latestInput.toLocaleString('en-US')}). ` +
-        `Room before firm threshold (${Math.floor(firm / 1000)}k): ~${room.toLocaleString('en-US')} tokens${paceStr}.\n` +
+        `Live context: ${core.fmtK(cur)} of ${Math.floor(win / 1000)}k window; ` +
+        `room before firm (${Math.floor(firm / 1000)}k): ~${room.toLocaleString('en-US')} tokens${paceStr}.\n` +
         `Not urgent — keep working on anything that uses what you already have loaded ` +
         `(the rest of the current edit, its build/tests, write-up of results). ` +
         `Hand off before work that needs fresh reading anyway (next task or next part of a multi-part job). ` +
-        `The moment right after reading, tracing, or designing is NOT a stopping point (act on what you learned first); ` +
-        `pausing to ask the user about in-progress work or waiting for a test run is NOT a stopping point either. ` +
-        `At the next real stopping point, run the \`handoff\` skill (Mode A to transfer to a fresh chat, or \`--for-compact\` ` +
-        `if staying in this tab) so full context is preserved before the firm threshold.`;
+        `Right after reading, tracing, or designing is NOT a stopping point (act on what you learned first); ` +
+        `pausing to ask the user about in-progress work or waiting on a test run is NOT a stopping point either. ` +
+        `Do not mention this notice to the user while continuing to work. At the next real stopping point, ` +
+        `run the \`handoff\` skill (Mode A for a fresh chat, or \`--for-compact\` to stay in this tab).`;
       userBanner =
         `**Context Soft Threshold:** \`${Math.floor(cur / 1000)}k / ${Math.floor(win / 1000)}k\` tokens ` +
         `(~${Math.floor(room / 1000)}k before firm \`${Math.floor(firm / 1000)}k\`) · ${SIDECAR_PILL}`;
