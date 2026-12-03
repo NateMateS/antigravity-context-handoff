@@ -1586,8 +1586,13 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
 
   if (!includeArtifacts) return base;
 
+  const earlier = findEarlierHandoffs(brainDir);
+  const hasNumberedArchive = earlier.length > 0;
   const handoffFiles = [];
-  for (const fname of ['handoff-latest.md', 'handoff-chain-seed.md', 'handoff-messages.md']) {
+  const fixedNames = hasNumberedArchive
+    ? ['handoff-latest.md', 'handoff-messages.md']
+    : ['handoff-latest.md', 'handoff-chain-seed.md', 'handoff-messages.md'];
+  for (const fname of fixedNames) {
     const fp = join(brainDir, fname);
     try {
       if (existsSync(fp)) {
@@ -1606,7 +1611,7 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
       // ignore
     }
   }
-  for (const eh of findEarlierHandoffs(brainDir)) {
+  for (const eh of earlier.slice().reverse()) {
     try {
       if (existsSync(eh)) {
         const st = statSync(eh);

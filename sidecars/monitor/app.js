@@ -623,6 +623,15 @@
     bindActionButtons(act);
   }
 
+  function archiveTitle(name) {
+    if (name === 'handoff-latest.md') return '8-section summary';
+    if (name === 'handoff-messages.md') return 'Full message archive';
+    if (name === 'handoff-chain-seed.md') return 'Transfer prompt';
+    const m = /^handoff-(\d+)\.md$/i.exec(name);
+    if (m) return `Handoff #${m[1]} (combined transfer)`;
+    return name;
+  }
+
   function renderArchives(snap) {
     const act = snap.active;
     const files = act?.handoffFiles || [];
@@ -640,8 +649,8 @@
           .map(
             (f) => `<div class="flat-row">
               <div class="flat-main">
-                <div class="flat-title mono">${esc(f.name)}</div>
-                <div class="flat-sub num"><span>${esc(archiveDescription(f.name))}</span><span>·</span><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
+                <div class="flat-title">${esc(archiveTitle(f.name))}</div>
+                <div class="flat-sub num"><span class="mono">${esc(f.name)}</span><span>·</span><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
               </div>
               <div class="flat-right">
                 <button type="button" class="link-btn" data-preview="${esc(f.name)}">Preview</button>
