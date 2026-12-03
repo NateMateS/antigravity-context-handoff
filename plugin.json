@@ -1,7 +1,7 @@
 {
   "name": "context-handoff",
   "displayName": "Context Handoff",
-  "version": "2.15.1",
+  "version": "2.15.2",
   "description": "Live Context Handoff sidecar panel, soft/firm threshold alerts, zero-lag compaction recovery with auto-continue, and lossless multi-hop handoffs for Google Antigravity.",
   "logo": "assets/logo.svg",
   "author": {

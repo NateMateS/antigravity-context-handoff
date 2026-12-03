@@ -334,6 +334,19 @@ button { cursor: pointer; }
 }
 .toast.ok { border-color: color-mix(in srgb, var(--ok) 42%, transparent); }
 .toast.err { border-color: color-mix(in srgb, var(--danger) 48%, transparent); color: var(--danger); }
+.toast-msg { flex: 1 1 auto; min-width: 0; }
+.toast-close {
+  flex: none;
+  border: 0;
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.toast-close:hover { color: var(--fg); background: var(--fill); }
 
 /* ------------------------------------------------------------------ */
 /* ZONE 1: Unified Precision Telemetry Instrument                     */

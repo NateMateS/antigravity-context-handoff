@@ -99,19 +99,39 @@
     return 'Session handoff artifact';
   }
 
+  let toastTimer = null;
+  function hideToast() {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    $('toast')?.classList.add('hidden');
+  }
+
   function showToast(kind, text, actionBtn = null) {
     const el = $('toast');
+    clearTimeout(toastTimer);
     el.className = `toast ${kind === 'ok' ? 'ok' : kind === 'err' ? 'err' : ''}`;
-    el.innerHTML = `<span>${esc(text)}</span>`;
+    el.innerHTML = `<span class="toast-msg">${esc(text)}</span>`;
     if (actionBtn) {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'link-btn';
       btn.textContent = actionBtn.label;
-      btn.addEventListener('click', actionBtn.onClick);
+      btn.addEventListener('click', () => {
+        hideToast();
+        actionBtn.onClick();
+      });
       el.appendChild(btn);
     }
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'toast-close';
+    closeBtn.setAttribute('aria-label', 'Dismiss notification');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', hideToast);
+    el.appendChild(closeBtn);
     el.classList.remove('hidden');
+    const ttl = actionBtn ? 12_000 : kind === 'err' ? 9_000 : 6_000;
+    toastTimer = setTimeout(hideToast, ttl);
   }
 
   function syncThemeFromHost() {
@@ -468,12 +488,13 @@
       ? 'Launch a fresh chained chat immediately using your ready 8-section summary + full record.'
       : 'Write an 8-section summary of decisions & next steps, start a fresh chained chat, and switch over.';
 
-    const compactTitle = hasDraft ? 'Copy /compact command' : 'Prepare for /compact';
+    const compactTitle = 'Prepare for /compact';
+    const compactBadge = hasDraft ? '<span class="wf-tag is-ok">Ready</span>' : '';
     const compactDesc = hasDraft
-      ? '8-section summary is ready — click to copy /compact, then paste & send in chat to compact here.'
+      ? '8-section summary is staged — type /compact in chat to compact here, or click to refresh.'
       : autoResumeOn
-      ? 'Stage an 8-section summary & copy /compact — paste in chat to compact here and auto-resume.'
-      : 'Stage an 8-section summary & copy /compact — paste in chat to compact here with full recovery.';
+      ? 'Stage an 8-section summary before you type /compact in chat (auto-resumes after compaction).'
+      : 'Stage an 8-section summary before you type /compact in chat for full recovery.';
 
     const selectedQuickLabels = QUICK_OPTS.filter(([k]) => quickInclude[k]).map(([, lbl]) => lbl.toLowerCase());
     const quickSummary = selectedQuickLabels.length
@@ -582,11 +603,12 @@
               <span class="wf-end">${ICONS.chevron}</span>
             </button>
 
-            <button type="button" class="action-row" id="btn-compact" ${hasDraft ? (disabled ? 'disabled' : '') : (msgDisabled ? 'disabled' : '')}>
-              <div class="wf-icon">${ICONS.compact}</div>
+            <button type="button" class="action-row ${hasDraft ? 'is-staged' : ''}" id="btn-compact" ${msgDisabled ? 'disabled' : ''}>
+              <div class="wf-icon ${hasDraft ? 'is-ok' : ''}">${hasDraft ? ICONS.check : ICONS.compact}</div>
               <div class="wf-copy">
                 <div class="wf-row">
                   <span class="wf-name">${compactTitle}</span>
+                  ${compactBadge}
                 </div>
                 <p class="wf-desc">${compactDesc}</p>
               </div>
@@ -1317,22 +1339,6 @@
 
     $('btn-compact')?.addEventListener('click', async () => {
       if (!sc?.agent) return;
-      let copied = false;
-      try {
-        await navigator.clipboard.writeText('/compact');
-        copied = true;
-      } catch {
-        copied = false;
-      }
-      if (act.hasLatestHandoff) {
-        showToast(
-          'ok',
-          copied
-            ? 'Copied /compact — paste & send in chat (8-section summary ready).'
-            : 'Type /compact in chat — your 8-section summary is ready to restore.',
-        );
-        return;
-      }
       busyAction = true;
       renderMonitor(lastSnapshot);
       try {
@@ -1342,9 +1348,9 @@
         );
         showToast(
           'ok',
-          copied
-            ? 'Staging summary & copied /compact — paste in chat once ready.'
-            : 'Staging summary — type /compact in chat once ready.',
+          act.hasLatestHandoff
+            ? 'Refreshing 8-section summary — run /compact in chat once ready.'
+            : 'Staging 8-section summary — run /compact in chat once ready.',
         );
       } catch (err) {
         showToast('err', `Could not send message: ${err.message || err}`);

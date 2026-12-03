@@ -1302,7 +1302,8 @@ export function buildCompactionRecovery({
   const parsed = parseTranscriptFull(transcriptPath, cfg);
   const gitState = collectGitState(cwd);
   const recorded = formatRecordedBlock(parsed, gitState, artifactDir, cfg, { saveArchive: true, includeSkillBodies: false });
-  const preHandoff = isDraftFresh(artifactDir, transcriptPath) ? readLatestHandoffArtifact(artifactDir) : '';
+  const preHandoff = isDraftFresh(artifactDir, transcriptPath, 20 * 60_000, state) ? readLatestHandoffArtifact(artifactDir) : '';
+  state.lastCompactedAt = Date.now();
   const preBlock = preHandoff ? `\n\n---\n\n## Pre-Compaction Handoff (written before compaction)\n\n${preHandoff}` : '';
 
   const deltaHdr = zeroLag
@@ -1551,7 +1552,7 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
 // Per-conversation mtime/size/ino cache so 2.5s sidecar polls do O(1) stat checks
 const summaryCache = new Map();
 
-export function isDraftFresh(brainDir, transcriptPath, maxAgeMs = 20 * 60_000) {
+export function isDraftFresh(brainDir, transcriptPath, maxAgeMs = 20 * 60_000, state = null) {
   const latestPath = join(brainDir, 'handoff-latest.md');
   if (!existsSync(latestPath)) return false;
   try {
@@ -1559,10 +1560,15 @@ export function isDraftFresh(brainDir, transcriptPath, maxAgeMs = 20 * 60_000) {
     if (!lStat.isFile() || lStat.size < 200) return false;
     const age = Date.now() - lStat.mtimeMs;
     if (age > maxAgeMs) return false;
-    // If transcript grew significantly (> 20 KB) after the draft was written, the draft is stale
+    // Once a compaction has consumed this draft, it is no longer fresh.
+    const st = state || loadState(basename(brainDir));
+    if (st?.lastCompactedAt && lStat.mtimeMs <= Number(st.lastCompactedAt)) {
+      return false;
+    }
+    // If the transcript kept advancing past the turn that staged the draft (> 25s), it is stale.
     if (transcriptPath && existsSync(transcriptPath)) {
       const tpStat = statSync(transcriptPath);
-      if (tpStat.mtimeMs > lStat.mtimeMs + 120_000) {
+      if (tpStat.mtimeMs > lStat.mtimeMs + 25_000) {
         return false;
       }
     }
