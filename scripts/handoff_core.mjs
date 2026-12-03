@@ -80,16 +80,8 @@ export const DEFAULT_CONFIG = {
   minPaceSteps: 10,
   paceWindow: 20,
   stateTtlDays: 30,
-  defaultUnknownModelWindow: 200_000,
-  modelWindows: {
-    gemini: 1_000_000,
-    neon: 1_000_000,
-    hydrogen: 1_000_000,
-    '1m': 1_000_000,
-    claude: 200_000,
-    sonnet: 200_000,
-    opus: 200_000,
-  },
+  defaultUnknownModelWindow: 1_000_000,
+  modelWindows: {},
 };
 
 const USER_REQ_RE = /<USER_REQUEST>\s*([\s\S]*?)\s*<\/USER_REQUEST>/;
@@ -279,12 +271,21 @@ export function validateHandoffSections(text) {
 
 export function inferModelWindow(modelName, cfg) {
   const m = String(modelName || '').toLowerCase();
-  if (m.includes('1m')) return 1_000_000;
+  const mMatch = m.match(/(?:^|[^a-z0-9])(\d+)m(?:[^a-z0-9]|$)/);
+  if (mMatch) {
+    const n = Number(mMatch[1]);
+    if (n >= 1 && n <= 10) return n * 1_000_000;
+  }
+  const kMatch = m.match(/(?:^|[^a-z0-9])(\d+)k(?:[^a-z0-9]|$)/);
+  if (kMatch) {
+    const n = Number(kMatch[1]);
+    if (n >= 32 && n <= 2000) return n * 1_000;
+  }
   const mapping = cfg.modelWindows || DEFAULT_CONFIG.modelWindows;
   for (const [key, val] of Object.entries(mapping)) {
     if (m.includes(key.toLowerCase())) return Number(val);
   }
-  return Number(cfg.defaultUnknownModelWindow || 200_000);
+  return Number(cfg.defaultUnknownModelWindow || 1_000_000);
 }
 
 // Standard context-window tiers. If observed usage ever exceeds the window we inferred from the
@@ -2158,6 +2159,189 @@ export function buildFreshChainSeed(convId, { cwd = '', include = {} } = {}) {
     archivePath,
     model: parsed.model || 'pro',
     curTokens,
+  };
+}
+
+export function formatPortableContextSnapshot({
+  parsed,
+  gitState = '',
+  cwd = '',
+  model = '',
+  curTokens = 0,
+  nowUtc = '',
+  modelHandoff = '',
+  cfg = DEFAULT_CONFIG,
+  include = {},
+}) {
+  const incSummary = include.summary === true && Boolean(String(modelHandoff || '').trim());
+  const incMessages = include.messages !== false;
+  const incFiles = include.files !== false;
+  const incGit = include.git !== false;
+  const incSkills = include.skills !== false;
+  const incCommands = include.commands !== false;
+
+  const metaParts = [];
+  if (model && model !== 'unknown') metaParts.push(`**Model:** ${model}`);
+  if (Number(curTokens || 0) > 0) {
+    metaParts.push(`**Context:** ~${Number(curTokens).toLocaleString('en-US')} tokens`);
+  }
+  if (nowUtc) metaParts.push(`**Captured:** ${nowUtc}`);
+
+  const headerLines = ['# Session Context'];
+  const bullets = [];
+  if (metaParts.length) bullets.push(`- ${metaParts.join(' | ')}`);
+  if (cwd) bullets.push(`- **Workspace:** \`${cwd}\``);
+  if (bullets.length) headerLines.push('', ...bullets);
+
+  const sections = [headerLines.join('\n')];
+  const includedSections = [];
+
+  if (incSummary) {
+    sections.push(`## Summary (8-Section Draft)\n\n${String(modelHandoff).trim()}`);
+    includedSections.push('summary');
+  }
+
+  if (incMessages) {
+    const msgs = parsed.userMessages || [];
+    const maxTotal = Number(cfg.maxUserMessagesChars || 12_000);
+    const maxSingle = Number(cfg.maxSingleMessageChars || 2_000);
+    const formattedMsgs = [];
+    let omitted = 0;
+
+    if (msgs.length) {
+      const clip = (t) => (t.length <= maxSingle ? t : `${t.slice(0, maxSingle)} ...[truncated]`);
+      const firstTxt = clip(msgs[0].text);
+      let used = firstTxt.length;
+      const tail = [];
+      for (let idx = msgs.length - 1; idx >= 1; idx--) {
+        const c = clip(msgs[idx].text);
+        if (used + c.length > maxTotal) {
+          omitted = idx;
+          break;
+        }
+        tail.push([idx + 1, c]);
+        used += c.length;
+      }
+      tail.reverse();
+      formattedMsgs.push([1, firstTxt], ...tail);
+    }
+
+    if (formattedMsgs.length) {
+      let hdr = '## User Messages';
+      if (omitted) {
+        hdr += `\n*(first message + latest ${formattedMsgs.length - 1}; ${omitted} middle message(s) omitted)*`;
+      }
+      const body = formattedMsgs
+        .map(([n, t]) => `${n}. ${t.replace(/\r?\n/g, '\n   ')}`)
+        .join('\n');
+      sections.push(`${hdr}\n${body}`);
+      includedSections.push('messages');
+    }
+
+    if (parsed.approvedPlan) {
+      const maxPlan = Number(cfg.maxPlanChars || 8_000);
+      let planTxt = String(parsed.approvedPlan).trim();
+      if (planTxt.length > maxPlan) {
+        planTxt = `${planTxt.slice(0, maxPlan)}\n...[truncated]`;
+      }
+      sections.push(`## Active Plan\n${planTxt}`);
+    }
+
+    if (parsed.taskList?.length) {
+      const tl = parsed.taskList.slice(-30).map((t) => `- [${t.status}] ${t.title}`).join('\n');
+      sections.push(`## Task Checklist\n${tl}`);
+    }
+
+    if (parsed.lastReply) {
+      let lr = parsed.lastReply;
+      if (lr.length > 2500) lr = `...[earlier lines truncated]\n${lr.slice(-2500)}`;
+      sections.push(`## Latest Assistant Reply\n${lr}`);
+    }
+  }
+
+  if (incGit && gitState) {
+    sections.push(`## Git State\n\`\`\`text\n${gitState}\n\`\`\``);
+    includedSections.push('git');
+  }
+
+  const edited = incFiles ? parsed.filesEdited || [] : [];
+  const read = incFiles ? parsed.filesRead || [] : [];
+  if (edited.length || read.length) {
+    const fl = [];
+    if (edited.length) {
+      const extra = edited.length > 25 ? ` *(+${edited.length - 25} earlier omitted)*` : '';
+      fl.push(`**Edited/Written${extra}:**\n${edited.slice(-25).map((p) => `- \`${p}\``).join('\n')}`);
+    }
+    if (read.length) {
+      const extra = read.length > 25 ? ` *(+${read.length - 25} earlier omitted)*` : '';
+      fl.push(`**Read${extra}:**\n${read.slice(-25).map((p) => `- \`${p}\``).join('\n')}`);
+    }
+    sections.push(`## Files Touched\n${fl.join('\n\n')}`);
+    includedSections.push('files');
+  }
+
+  if (incCommands && parsed.commands?.length) {
+    const cmdLines = parsed.commands.map((c) => {
+      const tag = c.exitCode === 0 ? 'ok' : c.exitCode !== null ? `exit ${c.exitCode}` : 'run';
+      const label = c.summary || c.command;
+      return `- [${tag}] ${label}: \`${c.command}\``;
+    });
+    sections.push(`## Recent Commands\n${cmdLines.join('\n')}`);
+    includedSections.push('commands');
+  }
+
+  if (incSkills && parsed.skillsLoaded?.length) {
+    const sk = parsed.skillsLoaded.map(([name, spath]) => `- \`${name}\` (\`${spath}\`)`).join('\n');
+    sections.push(`## Active Skills\n${sk}`);
+    includedSections.push('skills');
+  }
+
+  return {
+    markdown: `${sections.join('\n\n')}\n`,
+    sections: includedSections,
+  };
+}
+
+export function buildContextSnapshot(convId, { cwd = '', include = {} } = {}) {
+  if (!convId || /[/\\]|\.\./.test(convId)) {
+    throw new Error('Invalid conversationId.');
+  }
+  const brainDir = join(resolveAppDataDir(), 'brain', convId);
+  const tp = join(brainDir, '.system_generated', 'logs', 'transcript.jsonl');
+  if (!existsSync(tp)) {
+    throw new Error('Transcript not found for conversation.');
+  }
+
+  const cfg = loadConfig();
+  const parsed = parseTranscriptFull(tp, cfg);
+  const effectiveCwd = cwd || inferFallbackCwd(parsed);
+  const gitState = include.git !== false && effectiveCwd ? collectGitState(effectiveCwd) : '';
+  const hasFreshDraft = isDraftFresh(brainDir, tp);
+  const modelHandoff = include.summary === true && hasFreshDraft ? readLatestHandoffArtifact(brainDir) : '';
+  const nowUtc = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  const curTokens = Number(parsed.latestTokens || 0);
+  const model = parsed.model || '';
+
+  const { markdown, sections } = formatPortableContextSnapshot({
+    parsed,
+    gitState,
+    cwd: effectiveCwd,
+    model,
+    curTokens,
+    nowUtc,
+    modelHandoff,
+    cfg,
+    include,
+  });
+
+  return {
+    markdown,
+    chars: markdown.length,
+    hasFreshDraft,
+    includedDraft: Boolean(modelHandoff),
+    model,
+    curTokens,
+    sections,
   };
 }
 

@@ -15,7 +15,7 @@ An Antigravity-native plugin inspired by [NateMateS/context-handoff](https://git
    - **One-Click Actions (explicitly bound to target session):**
      - **Hand off to new chat** — writes a validated 8-section summary + full record, starts a fresh chained conversation on the **same model & project**, and switches straight into it (`toggleConversation`; auto-completes via the unsandboxed sidecar API if terminal HTTP is blocked)
      - **Prepare for `/compact`** — stages (or refreshes) a validated 8-section `--for-compact` draft so `/compact` restores full context in the same tab
-     - **Quick transfer (no AI summary)** — instant zero-LLM-turn jump to a fresh chained chat with customizable `Messages`, `Files`, `Git`, `Skills`, and `Commands` pills
+     - **Copy context (portable markdown)** — read-only clipboard export with customizable `Messages`, `Files`, `Git`, `Skills`, `Commands`, and (when fresh, default-off) `8-section draft` pills for second-opinion prompts, manual branching, PRs, or external tools
    - **Chain Navigation, Subagents, Search & Archives:** branch-aware Chain timeline with collapsible subagent pills, VSCode-style `Ctrl+F` cross-chain + subagent search, and chain-wide Archives preview.
    - **Live Settings Panel:** edit thresholds & toggles live without polling ever clobbering unsaved inputs. Overrides persist in `PLUGIN_DATA/config.json` and survive plugin updates.
 

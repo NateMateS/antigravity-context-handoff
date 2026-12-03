@@ -279,6 +279,20 @@ export function createMonitorHandlers() {
       }
     },
 
+    buildContextSnapshot(data = {}) {
+      const convId = String(data.conversationId || '').trim();
+      const cwd = String(data.cwd || '').trim();
+      const include = data.include && typeof data.include === 'object' ? data.include : {};
+      try {
+        return core.buildContextSnapshot(convId, { cwd, include });
+      } catch (err) {
+        return new Response(JSON.stringify({ error: err.message }), {
+          status: 400,
+          contentType: 'application/json',
+        });
+      }
+    },
+
     async searchChain(data = {}) {
       const convId = String(data.conversationId || '').trim() || null;
       const query = String(data.q || '').trim();
@@ -359,6 +373,7 @@ function startSidecar() {
   app.api('/api/config', (data) => handlers.saveConfig(data), 'POST');
   app.api('/api/artifact', (data) => handlers.readArtifact(data), 'GET');
   app.api('/api/chain-seed', (data) => handlers.buildChainSeed(data), 'POST');
+  app.api('/api/context-snapshot', (data) => handlers.buildContextSnapshot(data), 'POST');
   app.api('/api/group-chain', (data) => handlers.groupChain(data), 'POST');
   app.api('/api/search', (data) => handlers.searchChain(data), 'GET');
 

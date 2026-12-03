@@ -107,13 +107,18 @@ test('thresholds, layered config overrides, minGrowth, pace config, and subagent
 
     const cfg = core.loadConfig();
     assert.deepEqual(core.resolveThresholds('gemini-4-neon-high', cfg), { soft: 300_000, firm: 450_000, window: 1_000_000 });
-    assert.deepEqual(core.resolveThresholds('claude-sonnet-4', cfg), { soft: 120_000, firm: 160_000, window: 200_000 });
+    assert.deepEqual(core.resolveThresholds('future-carbon-ultra', cfg), { soft: 300_000, firm: 450_000, window: 1_000_000 });
+    assert.deepEqual(core.resolveThresholds('claude-sonnet-5-5-low', cfg), { soft: 300_000, firm: 450_000, window: 1_000_000 });
+    assert.equal(core.inferModelWindow('future-model-2m', cfg), 2_000_000);
+    assert.equal(core.inferModelWindow('compact-model-200k', cfg), 200_000);
+    assert.deepEqual(core.resolveThresholds('compact-model-200k', cfg), { soft: 120_000, firm: 160_000, window: 200_000 });
     assert.deepEqual(core.resolveThresholds('claude-opus-1m', cfg), { soft: 300_000, firm: 450_000, window: 1_000_000 });
 
     // Observed usage falsifies a too-small inferred window: a "200k" model running at 597k is not 200k.
-    assert.deepEqual(core.resolveThresholds('claude-sonnet-5-5-low', cfg, 597_000), { soft: 300_000, firm: 450_000, window: 1_000_000 });
-    assert.equal(core.resolveThresholds('claude-sonnet-5-5-low', cfg, 150_000).window, 200_000);
-    assert.equal(core.resolveThresholds('claude-sonnet-5-5-low', cfg, 210_000).window, 256_000);
+    assert.deepEqual(core.resolveThresholds('compact-model-200k', cfg, 597_000), { soft: 300_000, firm: 450_000, window: 1_000_000 });
+    assert.equal(core.resolveThresholds('compact-model-200k', cfg, 150_000).window, 200_000);
+    assert.equal(core.resolveThresholds('compact-model-200k', cfg, 210_000).window, 256_000);
+    assert.equal(core.resolveThresholds('gemini-4-neon-high', cfg, 1_100_000).window, 2_000_000);
     assert.equal(core.clipAtWord('Some people have said they have had great success using directly these or their derivatives', 40).endsWith('…'), true);
     assert.equal(/\s…$/.test(core.clipAtWord('Some people have said they have had great success using directly these', 40)), false);
 
@@ -530,6 +535,37 @@ test('live Sidecar HTTP server with real sidecar_sdk (status, ETag, config, arti
       body: JSON.stringify({ conversationId: subCid }),
     });
     assert.equal(seedSub.status, 400);
+
+    // Portable context snapshot: default-off draft, opt-in draft, and traversal block
+    const snapDef = await (
+      await fetch(`${base}/api/context-snapshot`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid }),
+      })
+    ).json();
+    assert.equal(snapDef.hasFreshDraft, true);
+    assert.equal(snapDef.includedDraft, false);
+    assert.ok(snapDef.markdown.startsWith('# Session Context'));
+    assert.ok(snapDef.markdown.includes('Live sidecar session'));
+    assert.ok(!snapDef.markdown.includes('<!-- handoff-lineage'));
+
+    const snapDraft = await (
+      await fetch(`${base}/api/context-snapshot`, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: cid, include: { summary: true } }),
+      })
+    ).json();
+    assert.equal(snapDraft.includedDraft, true);
+    assert.ok(snapDraft.markdown.includes('## Summary (8-Section Draft)'));
+
+    const snapBad = await fetch(`${base}/api/context-snapshot`, {
+      method: 'POST',
+      headers: { ...headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId: '../escape' }),
+    });
+    assert.equal(snapBad.status, 400);
   } finally {
     proc.kill();
     rmSync(td, { recursive: true, force: true });
@@ -707,6 +743,87 @@ test('v2.16.2 prompt quality: unified seed branching, subagent recovery, and lea
     assert.ok(subRec.injectedMsg.includes('Read on demand, not speculatively'), 'recorded block must include read-on-demand guidance');
     assert.ok(subRec.injectedMsg.includes('do not repeat this'), 'lastReply heading must guard against repeating prior reply');
   } finally {
+    rmSync(td, { recursive: true, force: true });
+  }
+});
+
+test('Copy context: pure portable markdown, zero disk writes, default-off fresh draft, and /api/context-snapshot', async () => {
+  const core = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'handoff_core.mjs')).href);
+  const td = mkdtempSync(join(tmpdir(), 'ch-copy-snap-'));
+  const prevAppData = process.env.ANTIGRAVITY_APP_DATA_DIR;
+  try {
+    process.env.ANTIGRAVITY_APP_DATA_DIR = td;
+    const convId = 'copy-conv-1';
+    const bdir = join(td, 'brain', convId);
+    const logDir = join(bdir, '.system_generated', 'logs');
+    mkdirSync(logDir, { recursive: true });
+    const tp = join(logDir, 'transcript.jsonl');
+    writeFileSync(
+      tp,
+      [
+        { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 0, content: 'Refactor auth middleware cleanly.' },
+        {
+          type: 'PLANNER_RESPONSE',
+          step_index: 1,
+          model: 'gemini-3-pro',
+          input_tokens: 2000,
+          cache_read_tokens: 18000,
+          tool_calls: [
+            { name: 'read_file', args: { Path: '/repo/src/auth.js' } },
+            { name: 'edit_file', args: { Path: '/repo/src/auth.js' } },
+            { name: 'run_command', args: { CommandLine: 'npm test', toolSummary: 'Run unit tests' } },
+          ],
+          content: 'Refactored auth middleware and verified unit tests.',
+        },
+        { type: 'TOOL_RESULT', step_index: 2, name: 'run_command', output: 'Command exited with code 0' },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join('\n') + '\n',
+      'utf-8',
+    );
+    writeFileSync(join(bdir, 'handoff-latest.md'), VALID_DRAFT, 'utf-8');
+
+    // Default call: summary is default-off even when a fresh draft exists
+    const defSnap = core.buildContextSnapshot(convId, { cwd: '' });
+    assert.equal(defSnap.hasFreshDraft, true);
+    assert.equal(defSnap.includedDraft, false);
+    assert.ok(defSnap.markdown.startsWith('# Session Context'));
+    assert.ok(defSnap.markdown.includes('## User Messages'));
+    assert.ok(defSnap.markdown.includes('Refactor auth middleware cleanly.'));
+    assert.ok(defSnap.markdown.includes('## Files Touched'));
+    assert.ok(defSnap.markdown.includes('/repo/src/auth.js'));
+    assert.ok(defSnap.markdown.includes('## Recent Commands'));
+    assert.ok(defSnap.markdown.includes('npm test'));
+    assert.ok(!defSnap.markdown.includes('## Summary (8-Section Draft)'));
+    // Pure portable markdown: zero Antigravity-internal wrappers
+    assert.ok(!defSnap.markdown.includes('<!-- handoff-lineage'));
+    assert.ok(!defSnap.markdown.includes('Auto-continue immediately'));
+    assert.ok(!defSnap.markdown.includes('Archived at:'));
+    assert.ok(!defSnap.markdown.includes('How to read this deterministic record'));
+    assert.ok(!defSnap.markdown.includes('Full Transcript Chain'));
+    // Zero disk side-effects
+    assert.equal(existsSync(join(bdir, 'handoff-lineage.json')), false);
+    assert.equal(existsSync(join(bdir, 'handoff-1.md')), false);
+    assert.equal(existsSync(join(bdir, 'handoff-chain-seed.md')), false);
+    assert.equal(existsSync(join(bdir, 'handoff-messages.md')), false);
+
+    // Explicit opt-in of fresh 8-section draft + selective exclusions
+    const withDraft = core.buildContextSnapshot(convId, {
+      cwd: '',
+      include: { messages: false, files: true, git: false, skills: false, commands: false, summary: true },
+    });
+    assert.equal(withDraft.includedDraft, true);
+    assert.ok(withDraft.markdown.includes('## Summary (8-Section Draft)'));
+    assert.ok(withDraft.markdown.includes('Node ESM + Sidecar v2.0'));
+    assert.ok(!withDraft.markdown.includes('## User Messages'));
+    assert.ok(!withDraft.markdown.includes('## Recent Commands'));
+    assert.ok(withDraft.markdown.includes('## Files Touched'));
+
+    // Invalid conversationId is rejected
+    assert.throws(() => core.buildContextSnapshot('../escape'), /Invalid conversationId/);
+  } finally {
+    if (prevAppData === undefined) delete process.env.ANTIGRAVITY_APP_DATA_DIR;
+    else process.env.ANTIGRAVITY_APP_DATA_DIR = prevAppData;
     rmSync(td, { recursive: true, force: true });
   }
 });

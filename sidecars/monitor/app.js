@@ -174,6 +174,16 @@
     return { label: name.replace(/_/g, ' '), detail: '', kind: 'neutral' };
   }
 
+  function syncThresholdPresetUI() {
+    const softK = Math.round(Number($('cfg-soft')?.value || 0));
+    const firmK = Math.round(Number($('cfg-firm')?.value || 0));
+    document.querySelectorAll('#threshold-presets .preset-btn').forEach((btn) => {
+      const match = Number(btn.dataset.soft) === softK && Number(btn.dataset.firm) === firmK;
+      btn.classList.toggle('is-active', match);
+      btn.setAttribute('aria-pressed', String(match));
+    });
+  }
+
   function populateSettings(cfg) {
     if (!cfg) return;
     $('cfg-soft').value = String(Math.round(cfg.softTokens / 1000));
@@ -182,6 +192,7 @@
     $('cfg-autocont').checked = Boolean(cfg.autoContinueAfterCompaction);
     $('cfg-stop').checked = Boolean(cfg.enforceFirmOnStop);
     if ($('cfg-archive')) $('cfg-archive').checked = Boolean(cfg.archiveSourceOnHandoff);
+    syncThresholdPresetUI();
   }
 
   // Build smooth cubic path for continuous growth, preserving sharp vertical drops at compaction cliffs
@@ -409,21 +420,33 @@
   };
 
   let historyOpen = false;
-  let quickCustomizeOpen = false;
-  const quickInclude = {
+  let copyCustomizeOpen = false;
+  let copyBusy = false;
+  let copyFeedback = null;
+  let copyFeedbackTimer = null;
+  const copyInclude = {
     messages: true,
     files: true,
     git: true,
     skills: true,
     commands: true,
+    summary: false,
   };
-  const QUICK_OPTS = [
+  const COPY_BASE_OPTS = [
     ['messages', 'Messages'],
     ['files', 'Files'],
     ['git', 'Git'],
     ['skills', 'Skills'],
     ['commands', 'Commands'],
   ];
+  function getCopyOpts(hasDraft) {
+    return hasDraft ? [...COPY_BASE_OPTS, ['summary', '8-section draft']] : COPY_BASE_OPTS;
+  }
+  function formatCopyMeta(hasDraft) {
+    const opts = getCopyOpts(hasDraft);
+    const selected = opts.filter(([k]) => copyInclude[k]).map(([, lbl]) => lbl.toLowerCase());
+    return `Portable markdown · ${selected.length ? selected.join(', ') : 'metadata only'}`;
+  }
 
   function renderMonitor(snap) {
     const act = snap.active;
@@ -456,11 +479,11 @@
         : `${fmtTokens(act.roomToSoft)} to soft${act.stepsToSoft ? ` · ~${act.stepsToSoft} steps` : ''}`;
 
     const hasDraft = Boolean(act.hasLatestHandoff);
+    if (!hasDraft && copyInclude.summary) copyInclude.summary = false;
     const urgent = act.stage === 'soft' || act.stage === 'firm';
     const isRunning = act.runState === 'running' || act.runState === 'cancelling';
     const disabled = act.isSubagent || busyAction;
     const msgDisabled = disabled || isRunning;
-    const elevateQuick = !act.isSubagent && (isRunning || act.windowPct >= 95);
     const autoResumeOn = snap.config ? Boolean(snap.config.autoContinueAfterCompaction) : true;
 
     const pres = act.trajectory?.preserved;
@@ -479,7 +502,7 @@
     const wfActive = pendingWorkflow && pendingWorkflow.convId === act.conversationId ? pendingWorkflow.kind : '';
     const handoffWorking = wfActive === 'handoff' || Boolean(act.pendingChain);
     const compactWorking = wfActive === 'compact';
-    const quickWorking = wfActive === 'quick';
+    const justCopied = Boolean(copyFeedback && copyFeedback.convId === act.conversationId);
 
     const handoffBadge = handoffWorking
       ? '<span class="wf-tag is-accent">Working…</span>'
@@ -494,7 +517,7 @@
         ? 'Starting a fresh chained chat and switching over…'
         : 'Writing 8-section summary and preparing the fresh chained chat…'
       : isRunning
-      ? 'Agent is currently working — wait for the turn to finish, or use Quick transfer below.'
+      ? 'Agent is currently working — wait for the turn to finish.'
       : hasDraft
       ? 'Launch a fresh chained chat immediately using your ready 8-section summary + full record.'
       : 'Write an 8-section summary of decisions & next steps, start a fresh chained chat, and switch over.';
@@ -513,10 +536,12 @@
       ? 'Stage an 8-section summary before you type /compact in chat (auto-resumes after compaction).'
       : 'Stage an 8-section summary before you type /compact in chat for full recovery.';
 
-    const selectedQuickLabels = QUICK_OPTS.filter(([k]) => quickInclude[k]).map(([, lbl]) => lbl.toLowerCase());
-    const quickSummary = selectedQuickLabels.length
-      ? selectedQuickLabels.join(', ')
-      : 'bare transfer (lineage link only)';
+    const copyOpts = getCopyOpts(hasDraft);
+    const copyMeta = copyBusy
+      ? 'Building portable markdown snapshot…'
+      : justCopied
+      ? `Copied · ${fmtTokens(copyFeedback.chars)} chars`
+      : formatCopyMeta(hasDraft);
 
     $('monitor-root').innerHTML = `
       <!-- ZONE 1: UNIFIED TELEMETRY INSTRUMENT -->
@@ -633,17 +658,17 @@
             </button>
           </div>
 
-          <div class="quick-box ${elevateQuick ? 'is-elevated' : ''}">
-            <div class="quick-bar">
-              <button type="button" class="quick-trigger" id="btn-quick-transfer" ${disabled || quickWorking ? 'disabled' : ''}>
-                <span class="quick-title">${quickWorking ? 'Starting fresh chat…' : 'Quick transfer <span class="quick-sub-lbl">(no AI summary)</span>'}</span>
-                <span class="quick-meta" id="quick-meta-text">${quickWorking ? 'Building transfer payload and switching over…' : `Instant jump · ${esc(quickSummary)}`}</span>
+          <div class="copy-box ${justCopied ? 'is-copied' : ''}">
+            <div class="copy-bar">
+              <button type="button" class="copy-trigger" id="btn-copy-context" ${act.isSubagent || copyBusy ? 'disabled' : ''}>
+                <span class="copy-title">${copyBusy ? 'Copying context…' : justCopied ? 'Copied to clipboard' : 'Copy context <span class="copy-sub-lbl">(portable markdown)</span>'}</span>
+                <span class="copy-meta" id="copy-meta-text">${esc(copyMeta)}</span>
               </button>
-              <button type="button" class="quick-cust-btn ${quickCustomizeOpen ? 'is-open' : ''}" id="btn-quick-customize" aria-expanded="${quickCustomizeOpen ? 'true' : 'false'}">Customize</button>
+              <button type="button" class="copy-cust-btn ${copyCustomizeOpen ? 'is-open' : ''}" id="btn-copy-customize" aria-expanded="${copyCustomizeOpen ? 'true' : 'false'}">Customize</button>
             </div>
-            <div class="quick-opts ${quickCustomizeOpen ? '' : 'hidden'}" id="quick-opts-tray">
-              ${QUICK_OPTS.map(
-                ([key, lbl]) => `<button type="button" class="quick-pill ${quickInclude[key] ? 'is-on' : ''}" data-quick-opt="${key}" aria-pressed="${quickInclude[key] ? 'true' : 'false'}">${lbl}</button>`,
+            <div class="copy-opts ${copyCustomizeOpen ? '' : 'hidden'}" id="copy-opts-tray">
+              ${copyOpts.map(
+                ([key, lbl]) => `<button type="button" class="copy-pill ${copyInclude[key] ? 'is-on' : ''}" data-copy-opt="${key}" aria-pressed="${copyInclude[key] ? 'true' : 'false'}">${lbl}</button>`,
               ).join('')}
             </div>
           </div>
@@ -1235,13 +1260,11 @@
       Boolean(draftUpdatedAt) &&
       draftUpdatedAt !== pendingWorkflow.initialDraftUpdatedAt;
     const turnEnded =
-      pendingWorkflow.kind !== 'quick' &&
       pendingWorkflow.sawRunning &&
       !runningNow &&
       !busyAction &&
       !act.pendingChain;
-    const quickEnded = pendingWorkflow.kind === 'quick' && !busyAction;
-    if (expired || compacted || draftLanded || turnEnded || quickEnded) {
+    if (expired || compacted || draftLanded || turnEnded) {
       pendingWorkflow = null;
     }
   }
@@ -1313,7 +1336,7 @@
           // ignore
         }
       }
-      const kind = seedData.hasModelHandoff ? '8-section handoff + full record' : 'quick transfer';
+      const kind = seedData.hasModelHandoff ? '8-section handoff + full record' : 'context transfer';
       if (newId && sc.ui?.toggleConversation) {
         showToast('ok', `Started fresh chat (${newId.slice(0, 8)}) with ${kind}.`, {
           label: 'Open chat',
@@ -1417,30 +1440,61 @@
       }
     });
 
-    $('btn-quick-transfer')?.addEventListener('click', async () => {
-      startWorkflow('quick', act);
-      await executeSidecarTransfer(act, { ...quickInclude, summary: false });
+    $('btn-copy-context')?.addEventListener('click', async () => {
+      if (copyBusy) return;
+      copyBusy = true;
+      copyFeedback = null;
+      clearTimeout(copyFeedbackTimer);
+      renderMonitor(lastSnapshot);
+      try {
+        const hasDraft = Boolean(act.hasLatestHandoff);
+        const res = await sc.fetch('/api/context-snapshot', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            conversationId: act.conversationId,
+            cwd: activeWorkspaceCwd,
+            include: { ...copyInclude, summary: hasDraft && copyInclude.summary },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok || !data.markdown) {
+          throw new Error(data.error || 'Failed to build context snapshot.');
+        }
+        await navigator.clipboard.writeText(data.markdown);
+        copyFeedback = { convId: act.conversationId, chars: data.chars || data.markdown.length };
+        copyFeedbackTimer = setTimeout(() => {
+          copyFeedback = null;
+          if (lastSnapshot) renderMonitor(lastSnapshot);
+        }, 2400);
+      } catch (err) {
+        showToast('err', `Could not copy context: ${err.message || err}`);
+      } finally {
+        copyBusy = false;
+        if (lastSnapshot) renderMonitor(lastSnapshot);
+      }
     });
 
-    $('btn-quick-customize')?.addEventListener('click', (e) => {
+    $('btn-copy-customize')?.addEventListener('click', (e) => {
       e.stopPropagation();
-      quickCustomizeOpen = !quickCustomizeOpen;
-      const btn = $('btn-quick-customize');
-      btn?.classList.toggle('is-open', quickCustomizeOpen);
-      btn?.setAttribute('aria-expanded', String(quickCustomizeOpen));
-      $('quick-opts-tray')?.classList.toggle('hidden', !quickCustomizeOpen);
+      copyCustomizeOpen = !copyCustomizeOpen;
+      const btn = $('btn-copy-customize');
+      btn?.classList.toggle('is-open', copyCustomizeOpen);
+      btn?.setAttribute('aria-expanded', String(copyCustomizeOpen));
+      $('copy-opts-tray')?.classList.toggle('hidden', !copyCustomizeOpen);
     });
 
-    document.querySelectorAll('[data-quick-opt]').forEach((pill) => {
+    document.querySelectorAll('[data-copy-opt]').forEach((pill) => {
       pill.addEventListener('click', () => {
-        const key = pill.getAttribute('data-quick-opt');
-        if (!key || !(key in quickInclude)) return;
-        quickInclude[key] = !quickInclude[key];
-        pill.classList.toggle('is-on', quickInclude[key]);
-        pill.setAttribute('aria-pressed', String(quickInclude[key]));
-        const lbls = QUICK_OPTS.filter(([k]) => quickInclude[k]).map(([, l]) => l.toLowerCase());
-        const metaEl = $('quick-meta-text');
-        if (metaEl) metaEl.textContent = `Instant jump · ${lbls.length ? lbls.join(', ') : 'bare transfer (lineage link only)'}`;
+        const key = pill.getAttribute('data-copy-opt');
+        if (!key || !(key in copyInclude)) return;
+        copyInclude[key] = !copyInclude[key];
+        pill.classList.toggle('is-on', copyInclude[key]);
+        pill.setAttribute('aria-pressed', String(copyInclude[key]));
+        const metaEl = $('copy-meta-text');
+        if (metaEl && !copyBusy && !(copyFeedback && copyFeedback.convId === act.conversationId)) {
+          metaEl.textContent = formatCopyMeta(Boolean(act.hasLatestHandoff));
+        }
       });
     });
   }
@@ -1515,6 +1569,17 @@
       showToast('err', 'Clipboard access unavailable in this pane.');
     }
   });
+  document.querySelectorAll('#threshold-presets .preset-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if ($('cfg-soft')) $('cfg-soft').value = btn.dataset.soft || '300';
+      if ($('cfg-firm')) $('cfg-firm').value = btn.dataset.firm || '450';
+      if ($('cfg-growth') && btn.dataset.growth) $('cfg-growth').value = btn.dataset.growth;
+      syncThresholdPresetUI();
+    });
+  });
+  $('cfg-soft')?.addEventListener('input', syncThresholdPresetUI);
+  $('cfg-firm')?.addEventListener('input', syncThresholdPresetUI);
+
   $('btn-save-cfg').addEventListener('click', async () => {
     const softK = Number($('cfg-soft').value);
     const firmK = Number($('cfg-firm').value);
