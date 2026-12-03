@@ -10,8 +10,28 @@
   let settingsInitialized = false;
   let activeWorkspaceCwd = '';
   let previewText = '';
+  let failedPolls = 0;
 
   const $ = (id) => document.getElementById(id);
+
+  const SPINNER =
+    '<svg class="run-spin" viewBox="0 0 12 12" aria-hidden="true"><circle class="track" cx="6" cy="6" r="4.6"/><path d="M6 1.4a4.6 4.6 0 0 1 4.6 4.6"/></svg>';
+
+  // Silent when idle; spinner + "Working" only while the agent runs; amber when the link drops.
+  function renderRunState(runState, offline) {
+    const el = $('run-state');
+    if (!el) return;
+    if (offline) {
+      el.className = 'run offline';
+      el.innerHTML = `${SPINNER}<span>Reconnecting</span>`;
+    } else if (runState === 'running' || runState === 'cancelling') {
+      el.className = 'run';
+      el.innerHTML = `${SPINNER}<span>${runState === 'cancelling' ? 'Stopping' : 'Working'}</span>`;
+    } else {
+      el.className = 'run hidden';
+      el.innerHTML = '';
+    }
+  }
 
   function esc(s) {
     return String(s ?? '')
@@ -347,6 +367,7 @@
     document.body.dataset.stage = act.stage || 'healthy';
     $('hdr-title').textContent = act.title || 'Context Handoff';
     $('hdr-title').title = act.title || '';
+    renderRunState(act.runState, failedPolls >= 2);
 
     const win = Math.max(1, act.window);
     const cachedPct = Math.min(100, (act.latestCached / win) * 100);
@@ -600,7 +621,7 @@
             const pct = Math.min(100, Math.max(2, s.windowPct));
             return `<div class="flat-row interactive ${isSel ? 'is-selected' : ''}" data-select-conv="${esc(s.conversationId)}">
               <div class="flat-main">
-                <div class="flat-title">${esc(s.title)}</div>
+                <div class="flat-title">${s.runState === 'running' ? SPINNER : ''}<span class="t" title="${esc(s.title)}">${esc(s.title)}</span></div>
                 <div class="flat-sub num">
                   <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
                   <span>·</span>
@@ -773,14 +794,19 @@
       if (selectedConvId) params.set('conversationId', selectedConvId);
       if (!force && lastEtag) params.set('etag', lastEtag);
       const res = await sc.fetch(`/api/status?${params.toString()}`);
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      if (data.unchanged) return;
+      failedPolls = 0;
+      if (data.unchanged) {
+        renderRunState(lastSnapshot?.active?.runState, false);
+        return;
+      }
       lastEtag = data.etag || '';
       if (!selectedConvId && data.active) selectedConvId = data.active.conversationId;
       renderAll(data);
     } catch {
-      // Keep last known view on transient errors
+      failedPolls += 1;
+      if (failedPolls >= 2) renderRunState('', true);
     } finally {
       pollInFlight = false;
     }
@@ -866,6 +892,9 @@
     });
     ro.observe($('monitor-root'));
   }
+
+  const initialTab = new URLSearchParams(location.search).get('tab');
+  if (initialTab && document.getElementById(`tab-${initialTab}`)) switchTab(initialTab);
 
   void pollStatus(true);
   window.setInterval(() => {

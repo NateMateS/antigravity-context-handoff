@@ -35,7 +35,7 @@ export function runHook(payload) {
   if (cur <= 0 && ckptStep < 0) return {};
 
   const model = metrics.model || modelName;
-  const { soft, firm, window: win } = core.resolveThresholds(model, cfg);
+  const { soft, firm, window: win } = core.resolveThresholds(model, cfg, Math.max(cur, Number(state.peakTokens || 0)));
 
   if (state.isSubagent === null || state.isSubagent === undefined) {
     const sub = core.isSubagentConversation(convId, transcriptPath);

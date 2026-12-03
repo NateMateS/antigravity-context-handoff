@@ -283,8 +283,17 @@ export function inferModelWindow(modelName, cfg) {
   return Number(cfg.defaultUnknownModelWindow || 200_000);
 }
 
-export function resolveThresholds(modelName, cfg) {
-  const win = inferModelWindow(modelName, cfg);
+// Standard context-window tiers. If observed usage ever exceeds the window we inferred from the
+// model name, that inference is falsified (the model demonstrably accepted those tokens), so the
+// window is promoted to the next tier above what was actually observed.
+export const WINDOW_TIERS = [200_000, 256_000, 400_000, 500_000, 1_000_000, 2_000_000];
+
+export function resolveThresholds(modelName, cfg, observedTokens = 0) {
+  let win = inferModelWindow(modelName, cfg);
+  const seen = Number(observedTokens || 0);
+  if (seen >= win) {
+    win = WINDOW_TIERS.find((t) => t > seen) || Math.ceil((seen * 1.25) / 100_000) * 100_000;
+  }
   const soft = Math.min(Number(cfg.softTokens), Math.floor(win * Number(cfg.softWindowRatio)));
   let firm = Math.min(Number(cfg.firmTokens), Math.floor(win * Number(cfg.firmWindowRatio)));
   if (firm <= soft + 20_000) {
@@ -1339,7 +1348,20 @@ function cleanPreviewText(raw) {
   s = s.replace(/@\[[^\]]+\]/g, ' ');
   s = s.replace(/`([^`]+)`/g, '$1');
   s = s.replace(/\s+/g, ' ').trim();
-  return s.slice(0, 84);
+  return clipAtWord(s, 64);
+}
+
+/** Truncate on a word boundary with an ellipsis so fallback titles never end mid-word. */
+export function clipAtWord(text, max = 64) {
+  const s = String(text || '').trim();
+  if (s.length <= max) return s;
+  // Prefer the first sentence if it fits comfortably
+  const sentence = /^(.{18,}?[.!?])(\s|$)/.exec(s);
+  if (sentence && sentence[1].length <= max) return sentence[1];
+  const cut = s.slice(0, max + 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  const base = (lastSpace > max * 0.55 ? cut.slice(0, lastSpace) : s.slice(0, max)).replace(/[\s,;:.\-–—(]+$/, '');
+  return `${base}…`;
 }
 
 function firstUserPreview(transcriptPath) {
@@ -1501,7 +1523,7 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
     const metrics = readLiveMetrics(tp, cfg, { needBaseline: Number(state.startTokens || 0) === 0 });
     const cur = Number(metrics.latestTokens || 0);
     const model = String(metrics.model || 'unknown');
-    const { soft, firm, window: win } = resolveThresholds(model, cfg);
+    const { soft, firm, window: win } = resolveThresholds(model, cfg, Math.max(cur, Number(state.peakTokens || 0)));
     const cached = Number(metrics.latestCached || 0);
     const inp = Number(metrics.latestInput || 0);
     const outTok = Number(metrics.latestOutput || 0);

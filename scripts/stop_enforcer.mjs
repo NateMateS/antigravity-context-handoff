@@ -106,7 +106,7 @@ export function runStop(payload) {
   if (state.stopEnforced || state.awaitingPostCompactTokens) return {};
   if (cur <= 0) return {};
 
-  const { firm } = core.resolveThresholds(model, cfg);
+  const { firm } = core.resolveThresholds(model, cfg, Math.max(cur, Number(state.peakTokens || 0)));
   const baseline = Number(state.startTokens || 0) || Number(metrics.baselineTokens || 0) || cur;
   const minGrowth = Math.max(10_000, Number(cfg.minGrowthAfterReset || 40_000));
 

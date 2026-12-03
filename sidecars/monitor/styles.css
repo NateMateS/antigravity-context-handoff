@@ -195,36 +195,35 @@ button { cursor: pointer; }
   text-overflow: ellipsis;
 }
 
-.live {
+/* Run state: shows only when the agent is actually working (or the link drops).
+   Idle is silence — nothing to announce. Mirrors the host's own spinner idiom. */
+.run {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 11px;
-  font-weight: 500;
+  gap: 7px;
+  font-size: 11.5px;
+  line-height: 1;
   color: var(--fg-muted);
-  letter-spacing: 0.01em;
 }
+.run-spin {
+  width: 11px;
+  height: 11px;
+  display: block;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  animation: spin 0.9s linear infinite;
+}
+.run-spin .track { opacity: 0.22; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.run.offline { color: var(--warn); }
+.run.offline .run-spin { animation: none; opacity: 0.8; }
 
-.live-dot {
-  position: relative;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ok);
-}
-.live-dot::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: 50%;
-  background: inherit;
-  opacity: 0.45;
-  animation: ping 2.6s cubic-bezier(0.22, 1, 0.36, 1) infinite;
-}
-@keyframes ping {
-  0% { transform: scale(1); opacity: 0.45; }
-  75%, 100% { transform: scale(2.8); opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .run-spin { animation-duration: 2.4s; }
 }
 
 .tabs {
@@ -898,7 +897,12 @@ button { cursor: pointer; }
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  display: flex;
+  align-items: center;
+  gap: 7px;
 }
+.flat-title .t { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.flat-title .run-spin { color: var(--fg-muted); }
 
 .flat-sub {
   font-size: 11.5px;

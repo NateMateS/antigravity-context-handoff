@@ -110,6 +110,13 @@ test('thresholds, layered config overrides, minGrowth, pace config, and subagent
     assert.deepEqual(core.resolveThresholds('claude-sonnet-4', cfg), { soft: 120_000, firm: 160_000, window: 200_000 });
     assert.deepEqual(core.resolveThresholds('claude-opus-1m', cfg), { soft: 300_000, firm: 450_000, window: 1_000_000 });
 
+    // Observed usage falsifies a too-small inferred window: a "200k" model running at 597k is not 200k.
+    assert.deepEqual(core.resolveThresholds('claude-sonnet-5-5-low', cfg, 597_000), { soft: 300_000, firm: 450_000, window: 1_000_000 });
+    assert.equal(core.resolveThresholds('claude-sonnet-5-5-low', cfg, 150_000).window, 200_000);
+    assert.equal(core.resolveThresholds('claude-sonnet-5-5-low', cfg, 210_000).window, 256_000);
+    assert.equal(core.clipAtWord('Some people have said they have had great success using directly these or their derivatives', 40).endsWith('…'), true);
+    assert.equal(/\s…$/.test(core.clipAtWord('Some people have said they have had great success using directly these', 40)), false);
+
     // Layered user override writes to PLUGIN_DATA/config.json, NEVER mutating PLUGIN_ROOT/config.json
     const repoCfgBefore = readFileSync(join(REPO_ROOT, 'config.json'), 'utf-8');
     const saved = core.saveUserConfig({ softTokens: 260_000, firmTokens: 410_000, minGrowthAfterReset: 25_000 });

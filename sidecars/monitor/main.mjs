@@ -4,7 +4,6 @@
  * Uses Antigravity's built-in `sidecar_sdk` (bundled with `agy-node`) and shares
  * the exact same `handoff_core.mjs` module as the lifecycle hooks.
  */
-import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -20,51 +19,89 @@ const ALLOWED_EXACT = new Set([
   'handoff-draft.md',
 ]);
 
-// Non-blocking conversation title lookup via agentapi (same pattern as Antigravity's swarm_board)
-const titleCache = new Map(); // convId -> string | Promise
-function fetchTitleAsync(convId) {
-  const exe = process.env.ANTIGRAVITY_AGENTAPI_EXE;
-  if (!exe && !process.env.ANTIGRAVITY_LS_ADDRESS) return Promise.resolve('');
-  const file = exe || 'agentapi';
-  const args = [...(exe ? ['agentapi'] : []), 'get-conversation-metadata', convId];
-  return new Promise((res) => {
-    execFile(file, args, { encoding: 'utf-8', timeout: 4000 }, (err, stdout) => {
-      if (err) return res('');
-      try {
-        const md = JSON.parse(stdout || '{}');
-        const ev = md?.response?.conversationMetadata || md?.response?.conversation_metadata || md;
-        const meta = ev?.metadata || md?.metadata || md?.conversation || md;
-        const t = String(meta?.title || meta?.summary || meta?.name || '').trim();
-        res(t);
-      } catch {
-        res('');
-      }
+// Real conversation titles + live run state from Antigravity's ConversationService.
+// The sidecar runs unsandboxed, so it can reach the language server directly
+// (annotations.title, state.summary, state.runState, metadata.projectId).
+const convIndex = new Map(); // convId -> { title, runState, projectId }
+let convIndexAt = 0;
+let convIndexInflight = null;
+const INDEX_TTL_MS = 2000;
+
+async function lsCall(method, body) {
+  const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
+  const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
+  if (!addr || !csrf) return null;
+  try {
+    const res = await fetch(`http://${addr}/product.v1.ConversationService/${method}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Connect-Protocol-Version': '1',
+        'x-antigravity-csrf-token': csrf,
+      },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(2500),
     });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+function indexEntryFrom(conv) {
+  const titleRaw = String(conv?.annotations?.title || '').trim();
+  const summaryRaw = String(conv?.state?.summary || '').trim();
+  // Auto summaries can be placeholder junk like "<context>"; only trust human-looking text.
+  const summary = summaryRaw && !/^<[^>]+>$/.test(summaryRaw) ? summaryRaw : '';
+  const state = String(conv?.state?.runState || '');
+  return {
+    title: titleRaw || (summary ? core.clipAtWord(summary, 64) : ''),
+    runState: state.replace(/^RUN_STATE_/, '').toLowerCase(), // idle | running | cancelling
+    projectId: String(conv?.metadata?.projectId || ''),
+  };
+}
+
+async function refreshConvIndex() {
+  if (Date.now() - convIndexAt < INDEX_TTL_MS) return;
+  if (convIndexInflight) return convIndexInflight;
+  convIndexInflight = (async () => {
+    const list = await lsCall('ListConversations', { pageSize: 100 });
+    if (list?.conversations) {
+      for (const c of list.conversations) {
+        if (c?.id) convIndex.set(c.id, indexEntryFrom(c));
+      }
+      convIndexAt = Date.now();
+    }
+  })().finally(() => {
+    convIndexInflight = null;
   });
+  return convIndexInflight;
 }
 
-function resolveRealTitle(convId, fallback) {
-  if (!convId) return fallback;
-  const cached = titleCache.get(convId);
-  if (typeof cached === 'string') return cached || fallback;
-  if (!cached) {
-    titleCache.set(
-      convId,
-      fetchTitleAsync(convId).then((t) => {
-        titleCache.set(convId, t || '');
-      }),
-    );
+async function enrichWithConversationInfo(snapshot) {
+  await refreshConvIndex();
+  const ids = [snapshot.active?.conversationId, ...(snapshot.sessions || []).map((s) => s.conversationId)].filter(Boolean);
+  // Conversations missing from the (top-100, non-archived) list get a direct lookup, once
+  for (const id of new Set(ids)) {
+    if (!convIndex.has(id)) {
+      const conv = await lsCall('GetConversation', { conversationId: id });
+      if (conv?.id) convIndex.set(id, indexEntryFrom(conv));
+    }
   }
-  return fallback;
-}
-
-function enrichTitles(snapshot) {
-  if (snapshot.active) {
-    snapshot.active.title = resolveRealTitle(snapshot.active.conversationId, snapshot.active.title);
-  }
-  for (const s of snapshot.sessions || []) {
-    s.title = resolveRealTitle(s.conversationId, s.title);
-  }
+  const apply = (s) => {
+    if (!s) return;
+    const info = convIndex.get(s.conversationId);
+    if (info) {
+      if (info.title) s.title = info.title;
+      s.runState = info.runState || 'idle';
+      s.projectId = info.projectId || '';
+    } else {
+      s.runState = 'unknown';
+    }
+  };
+  apply(snapshot.active);
+  (snapshot.sessions || []).forEach(apply);
   return snapshot;
 }
 
@@ -102,11 +139,12 @@ function computeEtag(snapshot) {
           act.lastStepIndex,
           act.softTokens,
           act.firmTokens,
+          act.runState,
           act.trajectory?.points?.length || 0,
           (act.handoffFiles || []).map((f) => `${f.name}:${f.bytes}:${f.updatedAt}`),
         ]
       : null,
-    sessions: (snapshot.sessions || []).map((s) => `${s.conversationId}:${s.title}:${s.latestTokens}:${s.stage}`),
+    sessions: (snapshot.sessions || []).map((s) => `${s.conversationId}:${s.title}:${s.runState}:${s.latestTokens}:${s.stage}`),
     events: (snapshot.recentEvents || []).slice(0, 12).map((e) => `${e.ts}:${e.event}`),
     config: snapshot.config,
   });
@@ -115,10 +153,10 @@ function computeEtag(snapshot) {
 
 export function createMonitorHandlers() {
   return {
-    getStatus(data = {}) {
+    async getStatus(data = {}) {
       const convId = String(data.conversationId || '').trim() || null;
       const includeSubagents = data.includeSubagents === '1' || data.includeSubagents === true;
-      const snapshot = enrichTitles(core.buildStatusSnapshot({ conversationId: convId, includeSubagents }));
+      const snapshot = await enrichWithConversationInfo(core.buildStatusSnapshot({ conversationId: convId, includeSubagents }));
       const etag = computeEtag(snapshot);
       if (data.etag && String(data.etag) === etag) {
         return { unchanged: true, etag };
@@ -126,10 +164,10 @@ export function createMonitorHandlers() {
       return { ...snapshot, etag };
     },
 
-    saveConfig(data = {}) {
+    async saveConfig(data = {}) {
       core.saveUserConfig(data);
       const convId = String(data.conversationId || '').trim() || null;
-      const snapshot = enrichTitles(core.buildStatusSnapshot({ conversationId: convId }));
+      const snapshot = await enrichWithConversationInfo(core.buildStatusSnapshot({ conversationId: convId }));
       return { ...snapshot, etag: computeEtag(snapshot) };
     },
 
