@@ -95,23 +95,24 @@
     <section id="tab-settings" class="tab-body" role="tabpanel">
       <div class="sec-kicker">Thresholds (1M-window models)</div>
       <div class="preset-grid" id="threshold-presets" role="group" aria-label="Threshold presets">
-        <button type="button" class="preset-btn" data-preset="tight" data-soft="200" data-firm="300" data-growth="35" title="High precision, tricky debugging, or smaller/noisier sessions">
-          <span class="preset-name">Tight</span>
+        <button type="button" class="preset-btn" data-preset="peak-quality" data-soft="200" data-firm="300" data-growth="35" data-desc="Hands off early to fight context rot and keep the model at its sharpest, while leaving enough room to get real work done." title="Hands off early to fight context rot and keep the model at its sharpest, while leaving enough room to get real work done.">
+          <span class="preset-name">Peak Quality</span>
           <span class="preset-vals num">200 / 300k</span>
         </button>
-        <button type="button" class="preset-btn" data-preset="balanced" data-soft="300" data-firm="450" data-growth="40" title="Default everyday feature work with 150k landing runway">
+        <button type="button" class="preset-btn" data-preset="balanced" data-soft="300" data-firm="450" data-growth="40" data-desc="Everyday default — enough room to plan, build, and test a full feature in one chat before quality starts to slip." title="Everyday default — enough room to plan, build, and test a full feature in one chat before quality starts to slip.">
           <span class="preset-name">Balanced</span>
           <span class="preset-vals num">300 / 450k</span>
         </button>
-        <button type="button" class="preset-btn" data-preset="long" data-soft="450" data-firm="650" data-growth="50" title="Large multi-file feature builds on top-tier 1M models">
-          <span class="preset-name">Long</span>
+        <button type="button" class="preset-btn" data-preset="long-sessions" data-soft="450" data-firm="650" data-growth="50" data-desc="Fewer handoffs for heavy multi-file work where reading lots of code is unavoidable, or newer models that stay sharp deeper into the window." title="Fewer handoffs for heavy multi-file work where reading lots of code is unavoidable, or newer models that stay sharp deeper into the window.">
+          <span class="preset-name">Long Sessions</span>
           <span class="preset-vals num">450 / 650k</span>
         </button>
-        <button type="button" class="preset-btn" data-preset="max" data-soft="600" data-firm="800" data-growth="60" title="Repo-wide audits and marathon sessions (leaves 200k handoff runway)">
-          <span class="preset-name">Max</span>
+        <button type="button" class="preset-btn" data-preset="heavy-context" data-soft="600" data-firm="800" data-growth="60" data-desc="For massive passes like repo-wide audits or migrations where splitting the chat hurts. Warning: late turns get slower, more expensive, and more prone to context rot." title="For massive passes like repo-wide audits or migrations where splitting the chat hurts. Warning: late turns get slower, more expensive, and more prone to context rot.">
+          <span class="preset-name">Heavy Context</span>
           <span class="preset-vals num">600 / 800k</span>
         </button>
       </div>
+      <p class="preset-caption" id="preset-caption" aria-live="polite"></p>
       <div class="set-list">
         <div class="set-row">
           <div class="set-copy">

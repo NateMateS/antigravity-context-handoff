@@ -174,6 +174,18 @@
     return { label: name.replace(/_/g, ' '), detail: '', kind: 'neutral' };
   }
 
+  let hoveredPresetBtn = null;
+
+  function renderPresetCaption() {
+    const cap = $('preset-caption');
+    if (!cap) return;
+    const activeBtn = document.querySelector('#threshold-presets .preset-btn.is-active');
+    const targetBtn = hoveredPresetBtn || activeBtn;
+    const nextText = targetBtn?.dataset.desc || 'Custom thresholds — select any preset above to apply.';
+    if (cap.textContent !== nextText) cap.textContent = nextText;
+    cap.classList.toggle('is-preview', Boolean(hoveredPresetBtn && hoveredPresetBtn !== activeBtn));
+  }
+
   function syncThresholdPresetUI() {
     const softK = Math.round(Number($('cfg-soft')?.value || 0));
     const firmK = Math.round(Number($('cfg-firm')?.value || 0));
@@ -182,6 +194,7 @@
       btn.classList.toggle('is-active', match);
       btn.setAttribute('aria-pressed', String(match));
     });
+    renderPresetCaption();
   }
 
   function populateSettings(cfg) {
@@ -1712,6 +1725,32 @@
       if ($('cfg-growth') && btn.dataset.growth) $('cfg-growth').value = btn.dataset.growth;
       syncThresholdPresetUI();
     });
+    btn.addEventListener('pointerenter', () => {
+      hoveredPresetBtn = btn;
+      renderPresetCaption();
+    });
+    btn.addEventListener('pointerleave', () => {
+      if (hoveredPresetBtn === btn) {
+        hoveredPresetBtn = null;
+        renderPresetCaption();
+      }
+    });
+    btn.addEventListener('focus', () => {
+      hoveredPresetBtn = btn;
+      renderPresetCaption();
+    });
+    btn.addEventListener('blur', () => {
+      if (hoveredPresetBtn === btn) {
+        hoveredPresetBtn = null;
+        renderPresetCaption();
+      }
+    });
+  });
+  $('threshold-presets')?.addEventListener('pointerleave', () => {
+    if (hoveredPresetBtn) {
+      hoveredPresetBtn = null;
+      renderPresetCaption();
+    }
   });
   $('cfg-soft')?.addEventListener('input', syncThresholdPresetUI);
   $('cfg-firm')?.addEventListener('input', syncThresholdPresetUI);
