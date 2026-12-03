@@ -468,9 +468,12 @@
       ? 'Launch a fresh chained chat immediately using your ready 8-section summary + full record.'
       : 'Write an 8-section summary of decisions & next steps, start a fresh chained chat, and switch over.';
 
-    const compactDesc = autoResumeOn
-      ? 'Run /compact to free context here, then auto-resume with your messages & files.'
-      : 'Run /compact to free context here and restore your messages & files.';
+    const compactTitle = hasDraft ? 'Copy /compact command' : 'Prepare for /compact';
+    const compactDesc = hasDraft
+      ? '8-section summary is ready — click to copy /compact, then paste & send in chat to compact here.'
+      : autoResumeOn
+      ? 'Stage an 8-section summary & copy /compact — paste in chat to compact here and auto-resume.'
+      : 'Stage an 8-section summary & copy /compact — paste in chat to compact here with full recovery.';
 
     const selectedQuickLabels = QUICK_OPTS.filter(([k]) => quickInclude[k]).map(([, lbl]) => lbl.toLowerCase());
     const quickSummary = selectedQuickLabels.length
@@ -579,11 +582,11 @@
               <span class="wf-end">${ICONS.chevron}</span>
             </button>
 
-            <button type="button" class="action-row" id="btn-compact" ${msgDisabled ? 'disabled' : ''}>
+            <button type="button" class="action-row" id="btn-compact" ${hasDraft ? (disabled ? 'disabled' : '') : (msgDisabled ? 'disabled' : '')}>
               <div class="wf-icon">${ICONS.compact}</div>
               <div class="wf-copy">
                 <div class="wf-row">
-                  <span class="wf-name">Compact this chat</span>
+                  <span class="wf-name">${compactTitle}</span>
                 </div>
                 <p class="wf-desc">${compactDesc}</p>
               </div>
@@ -1314,13 +1317,37 @@
 
     $('btn-compact')?.addEventListener('click', async () => {
       if (!sc?.agent) return;
+      let copied = false;
+      try {
+        await navigator.clipboard.writeText('/compact');
+        copied = true;
+      } catch {
+        copied = false;
+      }
+      if (act.hasLatestHandoff) {
+        showToast(
+          'ok',
+          copied
+            ? 'Copied /compact — paste & send in chat (8-section summary ready).'
+            : 'Type /compact in chat — your 8-section summary is ready to restore.',
+        );
+        return;
+      }
       busyAction = true;
       renderMonitor(lastSnapshot);
       try {
-        await sc.agent.sendMessage('/compact', act.conversationId);
-        showToast('info', 'Sent /compact to this conversation.');
+        await sc.agent.sendMessage(
+          'Please run the `handoff` skill with `--for-compact` to stage a validated 8-section handoff draft before I run `/compact`.',
+          act.conversationId,
+        );
+        showToast(
+          'ok',
+          copied
+            ? 'Staging summary & copied /compact — paste in chat once ready.'
+            : 'Staging summary — type /compact in chat once ready.',
+        );
       } catch (err) {
-        showToast('err', `Could not run /compact: ${err.message || err}`);
+        showToast('err', `Could not send message: ${err.message || err}`);
       } finally {
         busyAction = false;
         renderMonitor(lastSnapshot);
