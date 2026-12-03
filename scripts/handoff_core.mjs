@@ -1458,6 +1458,7 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
   const rawPoints = [];
   const checkpoints = [];
   let msgCount = 0;
+  let firstUserSeen = false;
   const filesSet = new Set();
   const skillsSet = new Set();
   try {
@@ -1471,6 +1472,21 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
       }
       const step = typeof d.step_index === 'number' ? d.step_index : rawPoints.length;
       if (d.type === 'USER_INPUT' && d.source === 'USER_EXPLICIT') {
+        if (!firstUserSeen) {
+          firstUserSeen = true;
+          const txt = extractUserText(String(d.content || ''));
+          const lineage = loadPriorLineage(txt);
+          if (lineage) {
+            msgCount += Array.isArray(lineage.userMessages) ? lineage.userMessages.length : 0;
+            for (const prevSk of lineage.skillsLoaded || []) {
+              if (Array.isArray(prevSk) && prevSk.length === 2) {
+                const sk = String(prevSk[0]).toLowerCase();
+                if (sk && sk !== 'handoff') skillsSet.add(sk);
+              }
+            }
+            continue;
+          }
+        }
         msgCount++;
       } else if (d.type === 'CHECKPOINT') {
         checkpoints.push(step);

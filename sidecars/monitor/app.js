@@ -429,7 +429,7 @@
     if (pres?.messages) presParts.push(`<strong>${pres.messages}</strong> ${pres.messages === 1 ? 'message' : 'messages'}`);
     if (pres?.files) presParts.push(`<strong>${pres.files}</strong> ${pres.files === 1 ? 'file' : 'files'}`);
     if (pres?.skills) presParts.push(`<strong>${pres.skills}</strong> ${pres.skills === 1 ? 'skill' : 'skills'}`);
-    const presTip = 'Auto-captured on Compact or Move — skills are listed by path to re-read if applicable';
+    const presTip = 'Carried on Compact or Move: full chain messages & skill paths, plus files touched in this hop';
 
     const allEvs = (snap.recentEvents || []).filter(
       (e) => !e.conversationId || e.conversationId === act.conversationId,
@@ -980,10 +980,10 @@
           .map((g) => {
             const isCollapsed = searchCollapsedGroups.has(g.conversationId);
             const isExpanded = searchExpandedGroups.has(g.conversationId);
-            const shown = isExpanded ? g.matches : g.matches.slice(0, DEFAULT_HITS_PER_GROUP);
-            const hiddenCount = g.matches.length - shown.length;
+            const extraCount = Math.max(0, g.matches.length - DEFAULT_HITS_PER_GROUP);
             const totalInConv = Number(g.totalInConv || g.matches.length);
             const moreThanLoaded = Math.max(0, totalInConv - g.matches.length);
+            const moreLabel = `Show ${extraCount} more${moreThanLoaded ? ` (${totalInConv} total)` : ''}`;
             return `<div class="search-group">
               <div class="search-group-head">
                 <button type="button" class="sg-toggle" data-sg-collapse="${esc(g.conversationId)}" aria-expanded="${!isCollapsed}">
@@ -1000,19 +1000,18 @@
                 </div>
               </div>
               <div class="search-hits ${isCollapsed ? 'hidden' : ''}" data-sg-hits="${esc(g.conversationId)}">
-                ${shown
-                  .map(
-                    (m) => `<button type="button" class="search-hit" data-search-open="${esc(g.conversationId)}">
+                ${g.matches
+                  .map((m, idx) => {
+                    const isExtra = idx >= DEFAULT_HITS_PER_GROUP;
+                    return `<button type="button" class="search-hit ${isExtra ? 'is-extra' : ''} ${isExtra && !isExpanded ? 'hidden' : ''}" data-search-open="${esc(g.conversationId)}">
                       <span class="hit-role">${m.role === 'user' ? 'You' : 'AI'}</span>
                       <span class="hit-snip">${esc(m.before)}<mark>${esc(m.match)}</mark>${esc(m.after)}</span>
-                    </button>`,
-                  )
+                    </button>`;
+                  })
                   .join('')}
                 ${
-                  hiddenCount > 0
-                    ? `<button type="button" class="search-more" data-sg-more="${esc(g.conversationId)}">Show ${hiddenCount} more${moreThanLoaded ? ` (${totalInConv} total)` : ''}</button>`
-                    : isExpanded && g.matches.length > DEFAULT_HITS_PER_GROUP
-                    ? `<button type="button" class="search-more" data-sg-less="${esc(g.conversationId)}">Show fewer</button>`
+                  extraCount > 0
+                    ? `<button type="button" class="search-more" data-sg-more="${esc(g.conversationId)}" data-more-label="${esc(moreLabel)}">${isExpanded ? 'Show fewer' : esc(moreLabel)}</button>`
                     : ''
                 }
               </div>
@@ -1043,16 +1042,12 @@
       btn.addEventListener('click', () => {
         const cid = btn.getAttribute('data-sg-more');
         if (!cid) return;
-        searchExpandedGroups.add(cid);
-        if (lastSearchData) renderSearchResults(lastSearchData);
-      });
-    });
-    box.querySelectorAll('[data-sg-less]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const cid = btn.getAttribute('data-sg-less');
-        if (!cid) return;
-        searchExpandedGroups.delete(cid);
-        if (lastSearchData) renderSearchResults(lastSearchData);
+        const expanded = !searchExpandedGroups.has(cid);
+        if (expanded) searchExpandedGroups.add(cid);
+        else searchExpandedGroups.delete(cid);
+        const hitsBox = box.querySelector(`[data-sg-hits="${CSS.escape(cid)}"]`);
+        hitsBox?.querySelectorAll('.is-extra').forEach((el) => el.classList.toggle('hidden', !expanded));
+        btn.textContent = expanded ? 'Show fewer' : btn.getAttribute('data-more-label') || 'Show more';
       });
     });
   }
@@ -1065,7 +1060,8 @@
       return;
     }
     const seq = ++searchSeq;
-    renderSearchResults(null);
+    // Keep previous results visible while fetching so typing never flashes "Searching…"
+    if (!lastSearchData) renderSearchResults(null);
     try {
       const params = new URLSearchParams({
         q,
