@@ -82,6 +82,44 @@ async function refreshConvIndex() {
   return convIndexInflight;
 }
 
+function resolveChainHops(sessions, anchorId) {
+  const byId = new Map(sessions.map((s) => [s.conversationId, s]));
+  const parent = new Map(sessions.map((s) => [s.conversationId, s.conversationId]));
+  const find = (id) => {
+    let cur = id;
+    while (parent.get(cur) !== cur) {
+      parent.set(cur, parent.get(parent.get(cur)));
+      cur = parent.get(cur);
+    }
+    return cur;
+  };
+  const union = (a, b) => {
+    if (!a || !b || !parent.has(a) || !parent.has(b)) return;
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent.set(rb, ra);
+  };
+  const byGroup = new Map();
+  for (const s of sessions) {
+    if (s.conversationGroupId) {
+      if (byGroup.has(s.conversationGroupId)) union(byGroup.get(s.conversationGroupId), s.conversationId);
+      else byGroup.set(s.conversationGroupId, s.conversationId);
+    }
+    if (s.rootConversationId && byId.has(s.rootConversationId)) union(s.rootConversationId, s.conversationId);
+    if (s.sourceConversationId && byId.has(s.sourceConversationId)) union(s.sourceConversationId, s.conversationId);
+  }
+  const anchorRoot = anchorId && parent.has(anchorId) ? find(anchorId) : '';
+  return sessions
+    .filter((s) => !anchorRoot || find(s.conversationId) === anchorRoot)
+    .sort((a, b) => {
+      if (Boolean(a.archived) !== Boolean(b.archived)) return a.archived ? 1 : -1;
+      const ha = Number(a.handoffNum || 0);
+      const hb = Number(b.handoffNum || 0);
+      if (ha !== hb) return hb - ha;
+      return Number(b.updatedEpoch || 0) - Number(a.updatedEpoch || 0);
+    });
+}
+
 async function enrichWithConversationInfo(snapshot) {
   await refreshConvIndex();
   const ids = [snapshot.active?.conversationId, ...(snapshot.sessions || []).map((s) => s.conversationId)].filter(Boolean);
@@ -113,6 +151,24 @@ async function enrichWithConversationInfo(snapshot) {
   };
   apply(snapshot.active);
   (snapshot.sessions || []).forEach(apply);
+
+  // Attach chain-wide archives so the Archives tab shows every saved handoff across the chain
+  if (snapshot.active) {
+    const hops = resolveChainHops(snapshot.sessions || [], snapshot.active.conversationId);
+    const chainArchives = [];
+    for (const h of hops) {
+      const files = core.listHandoffFilesForConv(h.conversationId);
+      if (files.length) {
+        chainArchives.push({
+          conversationId: h.conversationId,
+          hopLabel: Number(h.handoffNum || 0) > 0 ? `Handoff #${h.handoffNum}` : 'Original',
+          isCurrent: h.conversationId === snapshot.active.conversationId,
+          files,
+        });
+      }
+    }
+    snapshot.active.chainArchives = chainArchives;
+  }
   return snapshot;
 }
 
@@ -154,6 +210,7 @@ function computeEtag(snapshot) {
           act.handoffRedirect?.targetId || '',
           act.trajectory?.points?.length || 0,
           (act.handoffFiles || []).map((f) => `${f.name}:${f.bytes}:${f.updatedAt}`),
+          (act.chainArchives || []).map((g) => `${g.conversationId}:${g.files.map((f) => `${f.name}:${f.bytes}`).join(',')}`),
         ]
       : null,
     sessions: (snapshot.sessions || []).map(

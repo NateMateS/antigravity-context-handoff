@@ -1545,6 +1545,58 @@ export function readTokenSeriesCached(transcriptPath, maxPoints = 72) {
 // Per-conversation mtime/size/ino cache so 2.5s sidecar polls do O(1) stat checks
 const summaryCache = new Map();
 
+export function listHandoffFilesForConv(convId) {
+  if (!convId || /[/\\]|\.\./.test(convId)) return [];
+  const brainDir = join(resolveAppDataDir(), 'brain', convId);
+  if (!existsSync(brainDir)) return [];
+  const earlier = findEarlierHandoffs(brainDir);
+  const hasNumberedArchive = earlier.length > 0;
+  const handoffFiles = [];
+  const fixedNames = hasNumberedArchive
+    ? ['handoff-latest.md', 'handoff-messages.md']
+    : ['handoff-latest.md', 'handoff-chain-seed.md', 'handoff-messages.md'];
+  for (const fname of fixedNames) {
+    const fp = join(brainDir, fname);
+    try {
+      if (existsSync(fp)) {
+        const st = statSync(fp);
+        if (st.isFile()) {
+          handoffFiles.push({
+            name: fname,
+            path: fp,
+            uri: pathToFileURL(fp).href,
+            bytes: st.size,
+            updatedAt: new Date(st.mtimeMs).toISOString(),
+            conversationId: convId,
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  for (const eh of earlier.slice().reverse()) {
+    try {
+      if (existsSync(eh)) {
+        const st = statSync(eh);
+        if (st.isFile()) {
+          handoffFiles.push({
+            name: basename(eh),
+            path: eh,
+            uri: pathToFileURL(eh).href,
+            bytes: st.size,
+            updatedAt: new Date(st.mtimeMs).toISOString(),
+            conversationId: convId,
+          });
+        }
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return handoffFiles;
+}
+
 function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = false) {
   const tp = join(brainDir, '.system_generated', 'logs', 'transcript.jsonl');
   if (!existsSync(tp)) return null;

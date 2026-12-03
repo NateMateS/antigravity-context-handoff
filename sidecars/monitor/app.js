@@ -637,42 +637,73 @@
     return name;
   }
 
+  let lastArchivesSig = '';
+
   function renderArchives(snap) {
     const act = snap.active;
-    const files = act?.handoffFiles || [];
-    $('cnt-archives').textContent = files.length ? String(files.length) : '';
+    const groups =
+      Array.isArray(act?.chainArchives) && act.chainArchives.length
+        ? act.chainArchives
+        : act?.handoffFiles?.length
+        ? [{ conversationId: act.conversationId, hopLabel: 'This session', isCurrent: true, files: act.handoffFiles }]
+        : [];
+    const totalFiles = groups.reduce((acc, g) => acc + (g.files?.length || 0), 0);
+    $('cnt-archives').textContent = totalFiles ? String(totalFiles) : '';
 
-    if (!act || !files.length) {
-      $('archives-list').innerHTML =
-        '<div class="empty">No handoff archives saved for this session yet. They appear automatically after compaction or staging a handoff.</div>';
+    if (!act || !totalFiles) {
+      if (lastArchivesSig !== 'empty') {
+        lastArchivesSig = 'empty';
+        $('archives-list').innerHTML =
+          '<div class="empty">No handoff archives saved for this chain yet. They appear automatically after compaction or staging a handoff.</div>';
+      }
       return;
     }
 
-    $('archives-list').innerHTML = `
-      <div class="flat-list">
-        ${files
-          .map(
-            (f) => `<div class="flat-row">
-              <div class="flat-main">
-                <div class="flat-title">${esc(archiveTitle(f.name))}</div>
-                <div class="flat-sub num"><span class="mono">${esc(f.name)}</span><span>·</span><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
-              </div>
-              <div class="flat-right">
-                <button type="button" class="link-btn" data-preview="${esc(f.name)}">Preview</button>
-                <button type="button" class="link-btn" data-open-uri="${esc(f.uri)}">Open</button>
-              </div>
-            </div>`,
-          )
-          .join('')}
-      </div>
-    `;
+    const sig = groups
+      .map((g) => `${g.conversationId}:${g.files.map((f) => `${f.name}:${f.bytes}:${fmtAgo(f.updatedAt)}`).join(',')}`)
+      .join('|');
+    if (sig === lastArchivesSig) return;
+    lastArchivesSig = sig;
+
+    const showGroupHeaders = groups.length > 1 || !groups[0].isCurrent;
+    $('archives-list').innerHTML = groups
+      .map(
+        (g) => `<div class="arch-group">
+          ${
+            showGroupHeaders
+              ? `<div class="arch-group-head">
+                  <span>${esc(g.hopLabel)}</span>
+                  ${g.isCurrent ? '<span class="tag-here">This tab</span>' : ''}
+                </div>`
+              : ''
+          }
+          <div class="flat-list">
+            ${g.files
+              .map(
+                (f) => `<div class="flat-row">
+                  <div class="flat-main">
+                    <div class="flat-title">${esc(archiveTitle(f.name))}</div>
+                    <div class="flat-sub num"><span class="mono">${esc(f.name)}</span><span>·</span><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
+                  </div>
+                  <div class="flat-right">
+                    <button type="button" class="link-btn" data-preview="${esc(f.name)}" data-conv-id="${esc(f.conversationId || g.conversationId)}">Preview</button>
+                    <button type="button" class="link-btn" data-open-uri="${esc(f.uri)}">Open</button>
+                  </div>
+                </div>`,
+              )
+              .join('')}
+          </div>
+        </div>`,
+      )
+      .join('');
 
     document.querySelectorAll('[data-preview]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         const fname = btn.getAttribute('data-preview');
-        if (!fname) return;
+        const cid = btn.getAttribute('data-conv-id') || act.conversationId;
+        if (!fname || !cid) return;
         try {
-          const url = `/api/artifact?conversationId=${encodeURIComponent(act.conversationId)}&fileName=${encodeURIComponent(fname)}`;
+          const url = `/api/artifact?conversationId=${encodeURIComponent(cid)}&fileName=${encodeURIComponent(fname)}`;
           const res = await sc.fetch(url);
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || 'Could not read file');

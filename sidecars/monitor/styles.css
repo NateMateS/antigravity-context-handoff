@@ -1551,6 +1551,23 @@ html[data-init-tab="settings"] #tab-monitor { display: none; }
   padding: 0 2px;
 }
 
+.arch-group + .arch-group {
+  margin-top: 16px;
+}
+
+.arch-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+  color: var(--fg-faint);
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
 /* Inline Archive Reader */
 .preview-wrap {
   margin-top: 16px;
