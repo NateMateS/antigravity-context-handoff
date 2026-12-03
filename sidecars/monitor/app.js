@@ -417,6 +417,11 @@
       '<svg class="act-ico" viewBox="0 0 16 16" aria-hidden="true">' +
       '<path d="M3.5 8.4 6.6 11.5 12.5 4.8"/>' +
       '</svg>',
+    copy:
+      '<svg class="act-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<rect x="5.5" y="5.5" width="7.5" height="8" rx="1.5"/>' +
+      '<path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4.5A1.5 1.5 0 0 0 3 4v6a1.5 1.5 0 0 0 1.5 1.5h1"/>' +
+      '</svg>',
   };
 
   let historyOpen = false;
@@ -432,20 +437,21 @@
     commands: true,
     summary: false,
   };
-  const COPY_BASE_OPTS = [
+  const COPY_OPTS = [
     ['messages', 'Messages'],
     ['files', 'Files'],
     ['git', 'Git'],
     ['skills', 'Skills'],
     ['commands', 'Commands'],
+    ['summary', '8-section draft'],
   ];
-  function getCopyOpts(hasDraft) {
-    return hasDraft ? [...COPY_BASE_OPTS, ['summary', '8-section draft']] : COPY_BASE_OPTS;
-  }
   function formatCopyMeta(hasDraft) {
-    const opts = getCopyOpts(hasDraft);
-    const selected = opts.filter(([k]) => copyInclude[k]).map(([, lbl]) => lbl.toLowerCase());
-    return `Portable markdown · ${selected.length ? selected.join(', ') : 'metadata only'}`;
+    const selected = COPY_OPTS.filter(([k]) => (k === 'summary' ? hasDraft && copyInclude.summary : copyInclude[k])).map(
+      ([k, lbl]) => (k === 'summary' ? 'draft' : lbl.toLowerCase()),
+    );
+    return selected.length
+      ? `Copy session markdown (${selected.join(', ')}) to paste anywhere.`
+      : 'Copy session metadata header to paste anywhere.';
   }
 
   function renderMonitor(snap) {
@@ -536,9 +542,8 @@
       ? 'Stage an 8-section summary before you type /compact in chat (auto-resumes after compaction).'
       : 'Stage an 8-section summary before you type /compact in chat for full recovery.';
 
-    const copyOpts = getCopyOpts(hasDraft);
     const copyMeta = copyBusy
-      ? 'Building portable markdown snapshot…'
+      ? 'Building markdown snapshot…'
       : justCopied
       ? `Copied · ${fmtTokens(copyFeedback.chars)} chars`
       : formatCopyMeta(hasDraft);
@@ -661,15 +666,21 @@
           <div class="copy-box ${justCopied ? 'is-copied' : ''}">
             <div class="copy-bar">
               <button type="button" class="copy-trigger" id="btn-copy-context" ${act.isSubagent || copyBusy ? 'disabled' : ''}>
-                <span class="copy-title">${copyBusy ? 'Copying context…' : justCopied ? 'Copied to clipboard' : 'Copy context <span class="copy-sub-lbl">(portable markdown)</span>'}</span>
-                <span class="copy-meta" id="copy-meta-text">${esc(copyMeta)}</span>
+                <div class="wf-icon ${justCopied ? 'is-ok' : ''}">${copyBusy ? SPINNER : justCopied ? ICONS.check : ICONS.copy}</div>
+                <div class="copy-text">
+                  <span class="copy-title">${copyBusy ? 'Copying context…' : justCopied ? 'Copied to clipboard' : 'Copy context'}</span>
+                  <span class="copy-meta" id="copy-meta-text">${esc(copyMeta)}</span>
+                </div>
               </button>
               <button type="button" class="copy-cust-btn ${copyCustomizeOpen ? 'is-open' : ''}" id="btn-copy-customize" aria-expanded="${copyCustomizeOpen ? 'true' : 'false'}">Customize</button>
             </div>
             <div class="copy-opts ${copyCustomizeOpen ? '' : 'hidden'}" id="copy-opts-tray">
-              ${copyOpts.map(
-                ([key, lbl]) => `<button type="button" class="copy-pill ${copyInclude[key] ? 'is-on' : ''}" data-copy-opt="${key}" aria-pressed="${copyInclude[key] ? 'true' : 'false'}">${lbl}</button>`,
-              ).join('')}
+              ${COPY_OPTS.map(([key, lbl]) => {
+                const locked = key === 'summary' && !hasDraft;
+                const on = !locked && copyInclude[key];
+                const tip = locked ? ' title="Stage a fresh 8-section summary via Prepare for /compact first"' : '';
+                return `<button type="button" class="copy-pill ${on ? 'is-on' : ''}" data-copy-opt="${key}" aria-pressed="${on ? 'true' : 'false'}"${locked ? ' disabled' : ''}${tip}>${lbl}</button>`;
+              }).join('')}
             </div>
           </div>
         `

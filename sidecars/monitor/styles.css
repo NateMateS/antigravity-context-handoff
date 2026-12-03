@@ -974,68 +974,81 @@ button { cursor: pointer; }
 .copy-box {
   margin-top: 10px;
   border: 1px solid var(--line);
-  border-radius: 9px;
-  background: transparent;
+  border-top-color: var(--surface-top);
+  border-radius: 12px;
+  background: var(--surface);
+  overflow: hidden;
   transition: border-color 140ms ease, background-color 140ms ease;
 }
 .copy-box.is-copied {
   border-color: color-mix(in srgb, var(--ok) 45%, var(--line));
-  background: color-mix(in srgb, var(--ok) 6%, transparent);
+  background: color-mix(in srgb, var(--ok) 6%, var(--surface));
 }
 
 .copy-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 8px 11px;
+  gap: 10px;
+  padding: 10px 14px;
 }
 
 .copy-trigger {
   flex: 1 1 auto;
   min-width: 0;
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  align-items: center;
+  gap: 12px;
   border: 0;
   background: transparent;
   text-align: left;
   padding: 0;
 }
-.copy-trigger:hover:not(:disabled) .copy-title { color: var(--fg); }
+.copy-trigger:hover:not(:disabled) .wf-icon {
+  color: var(--fg);
+  border-color: var(--line-strong);
+}
 .copy-trigger:disabled { opacity: 0.45; cursor: not-allowed; }
 
+.copy-text {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
 .copy-title {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--fg-2);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--fg);
+  line-height: 1.25;
   transition: color 110ms ease;
 }
 .copy-box.is-copied .copy-title { color: var(--ok); }
-.copy-sub-lbl { font-weight: 400; color: var(--fg-muted); }
 
 .copy-meta {
-  font-size: 11px;
-  color: var(--fg-faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--fg-muted);
 }
 
 .copy-cust-btn {
   flex: none;
-  padding: 3px 8px;
+  padding: 4px 9px;
   border-radius: 6px;
   border: 1px solid var(--line);
-  background: transparent;
-  color: var(--fg-muted);
+  background: var(--fill);
+  color: var(--fg-2);
   font-size: 11px;
   font-weight: 500;
-  transition: background-color 110ms ease, color 110ms ease;
+  transition: background-color 110ms ease, color 110ms ease, border-color 110ms ease;
 }
 .copy-cust-btn:hover,
 .copy-cust-btn.is-open {
   background: var(--fill-hover);
+  border-color: var(--line-strong);
   color: var(--fg);
 }
 
@@ -1043,25 +1056,30 @@ button { cursor: pointer; }
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  padding: 0 11px 9px;
+  padding: 0 14px 12px 56px;
 }
 
 .copy-pill {
-  padding: 3px 8px;
+  padding: 3px 9px;
   border-radius: 999px;
   border: 1px solid var(--line-strong);
   background: transparent;
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   font-size: 11px;
   font-weight: 500;
   line-height: 1.25;
   transition: background-color 100ms ease, color 100ms ease, border-color 100ms ease;
 }
-.copy-pill:hover { color: var(--fg-2); background: var(--fill); }
+.copy-pill:hover:not(:disabled) { color: var(--fg); background: var(--fill); }
 .copy-pill.is-on {
   color: var(--fg);
   background: var(--fill-hover);
-  border-color: color-mix(in srgb, var(--fg) 26%, transparent);
+  border-color: color-mix(in srgb, var(--fg) 28%, transparent);
+}
+.copy-pill:disabled {
+  opacity: 0.42;
+  border-style: dashed;
+  cursor: not-allowed;
 }
 
 .history-toggle.is-empty {
