@@ -663,24 +663,34 @@
             </button>
           </div>
 
-          <div class="copy-box ${justCopied ? 'is-copied' : ''}">
-            <div class="copy-bar">
-              <button type="button" class="copy-trigger" id="btn-copy-context" ${act.isSubagent || copyBusy ? 'disabled' : ''}>
-                <div class="wf-icon ${justCopied ? 'is-ok' : ''}">${copyBusy ? SPINNER : justCopied ? ICONS.check : ICONS.copy}</div>
-                <div class="copy-text">
-                  <span class="copy-title">${copyBusy ? 'Copying context…' : justCopied ? 'Copied to clipboard' : 'Copy context'}</span>
-                  <span class="copy-meta" id="copy-meta-text">${esc(copyMeta)}</span>
+          <div class="copy-box ${copyCustomizeOpen ? 'is-open' : ''} ${justCopied ? 'is-copied' : ''}" id="copy-box">
+            <button type="button" class="copy-head" id="btn-copy-toggle" aria-expanded="${copyCustomizeOpen ? 'true' : 'false'}" aria-controls="copy-fold" ${act.isSubagent ? 'disabled' : ''}>
+              <div class="wf-icon ${justCopied ? 'is-ok' : ''}" id="copy-icon">${copyBusy ? SPINNER : justCopied ? ICONS.check : ICONS.copy}</div>
+              <div class="copy-text">
+                <span class="copy-title" id="copy-title">${copyBusy ? 'Copying context…' : justCopied ? 'Copied to clipboard' : 'Copy context'}</span>
+                <span class="copy-meta" id="copy-meta-text">${esc(copyMeta)}</span>
+              </div>
+              <span class="copy-end"><svg class="copy-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg></span>
+            </button>
+            <div class="copy-fold" id="copy-fold">
+              <div class="copy-fold-inner">
+                <div class="copy-body">
+                  <div class="copy-opts" id="copy-opts-tray">
+                    ${COPY_OPTS.map(([key, lbl]) => {
+                      const locked = key === 'summary' && !hasDraft;
+                      const on = !locked && copyInclude[key];
+                      const tip = locked ? ' title="Stage a fresh 8-section summary via Prepare for /compact first"' : '';
+                      return `<button type="button" class="copy-pill ${on ? 'is-on' : ''}" data-copy-opt="${key}" aria-pressed="${on ? 'true' : 'false'}"${locked ? ' disabled' : ''}${tip}>${lbl}</button>`;
+                    }).join('')}
+                  </div>
+                  <div class="copy-actions">
+                    <button type="button" class="copy-exec-btn ${justCopied ? 'is-copied' : ''}" id="btn-copy-context" ${act.isSubagent || copyBusy ? 'disabled' : ''}>
+                      ${copyBusy ? SPINNER : justCopied ? ICONS.check : ICONS.copy}
+                      <span>${copyBusy ? 'Copying…' : justCopied ? `Copied · ${fmtTokens(copyFeedback.chars)} chars` : 'Copy markdown'}</span>
+                    </button>
+                  </div>
                 </div>
-              </button>
-              <button type="button" class="copy-cust-btn ${copyCustomizeOpen ? 'is-open' : ''}" id="btn-copy-customize" aria-expanded="${copyCustomizeOpen ? 'true' : 'false'}">Customize</button>
-            </div>
-            <div class="copy-opts ${copyCustomizeOpen ? '' : 'hidden'}" id="copy-opts-tray">
-              ${COPY_OPTS.map(([key, lbl]) => {
-                const locked = key === 'summary' && !hasDraft;
-                const on = !locked && copyInclude[key];
-                const tip = locked ? ' title="Stage a fresh 8-section summary via Prepare for /compact first"' : '';
-                return `<button type="button" class="copy-pill ${on ? 'is-on' : ''}" data-copy-opt="${key}" aria-pressed="${on ? 'true' : 'false'}"${locked ? ' disabled' : ''}${tip}>${lbl}</button>`;
-              }).join('')}
+              </div>
             </div>
           </div>
         `
@@ -706,7 +716,7 @@
         </button>
         ${
           listEvs.length
-            ? `<div class="history-drawer ${historyOpen ? '' : 'hidden'}" id="history-drawer">${listEvs
+            ? `<div class="history-fold ${historyOpen ? 'is-open' : ''}" id="history-drawer"><div class="history-fold-inner"><div class="history-drawer">${listEvs
                 .map((e) => {
                   const d = describeEvent(e);
                   return `<div class="tl-row">
@@ -718,7 +728,7 @@
                     <span class="tl-time num">${fmtAgo(e.ts)}</span>
                   </div>`;
                 })
-                .join('')}</div>`
+                .join('')}</div></div></div>`
             : ''
         }
       </footer>
@@ -730,7 +740,7 @@
       const btn = $('btn-toggle-history');
       btn?.classList.toggle('is-open', historyOpen);
       btn?.setAttribute('aria-expanded', String(historyOpen));
-      $('history-drawer')?.classList.toggle('hidden', !historyOpen);
+      $('history-drawer')?.classList.toggle('is-open', historyOpen);
     });
 
     bindTrajectoryHover(act);
@@ -1451,12 +1461,45 @@
       }
     });
 
+    function syncCopyCardUI() {
+      const box = $('copy-box');
+      if (!box) return;
+      const hasDraft = Boolean(act.hasLatestHandoff);
+      const justCopied = Boolean(copyFeedback && copyFeedback.convId === act.conversationId);
+      box.classList.toggle('is-copied', justCopied);
+      const iconEl = $('copy-icon');
+      if (iconEl) {
+        iconEl.classList.toggle('is-ok', justCopied);
+        iconEl.innerHTML = copyBusy ? SPINNER : justCopied ? ICONS.check : ICONS.copy;
+      }
+      const titleEl = $('copy-title');
+      if (titleEl) {
+        titleEl.textContent = copyBusy ? 'Copying context…' : justCopied ? 'Copied to clipboard' : 'Copy context';
+      }
+      const metaEl = $('copy-meta-text');
+      if (metaEl) {
+        metaEl.textContent = copyBusy
+          ? 'Building markdown snapshot…'
+          : justCopied
+          ? `Copied · ${fmtTokens(copyFeedback.chars)} chars`
+          : formatCopyMeta(hasDraft);
+      }
+      const execBtn = $('btn-copy-context');
+      if (execBtn) {
+        execBtn.disabled = Boolean(act.isSubagent || copyBusy);
+        execBtn.classList.toggle('is-copied', justCopied);
+        execBtn.innerHTML =
+          `${copyBusy ? SPINNER : justCopied ? ICONS.check : ICONS.copy}` +
+          `<span>${copyBusy ? 'Copying…' : justCopied ? `Copied · ${fmtTokens(copyFeedback.chars)} chars` : 'Copy markdown'}</span>`;
+      }
+    }
+
     $('btn-copy-context')?.addEventListener('click', async () => {
       if (copyBusy) return;
       copyBusy = true;
       copyFeedback = null;
       clearTimeout(copyFeedbackTimer);
-      renderMonitor(lastSnapshot);
+      syncCopyCardUI();
       try {
         const hasDraft = Boolean(act.hasLatestHandoff);
         const res = await sc.fetch('/api/context-snapshot', {
@@ -1476,23 +1519,20 @@
         copyFeedback = { convId: act.conversationId, chars: data.chars || data.markdown.length };
         copyFeedbackTimer = setTimeout(() => {
           copyFeedback = null;
-          if (lastSnapshot) renderMonitor(lastSnapshot);
+          syncCopyCardUI();
         }, 2400);
       } catch (err) {
         showToast('err', `Could not copy context: ${err.message || err}`);
       } finally {
         copyBusy = false;
-        if (lastSnapshot) renderMonitor(lastSnapshot);
+        syncCopyCardUI();
       }
     });
 
-    $('btn-copy-customize')?.addEventListener('click', (e) => {
-      e.stopPropagation();
+    $('btn-copy-toggle')?.addEventListener('click', () => {
       copyCustomizeOpen = !copyCustomizeOpen;
-      const btn = $('btn-copy-customize');
-      btn?.classList.toggle('is-open', copyCustomizeOpen);
-      btn?.setAttribute('aria-expanded', String(copyCustomizeOpen));
-      $('copy-opts-tray')?.classList.toggle('hidden', !copyCustomizeOpen);
+      $('copy-box')?.classList.toggle('is-open', copyCustomizeOpen);
+      $('btn-copy-toggle')?.setAttribute('aria-expanded', String(copyCustomizeOpen));
     });
 
     document.querySelectorAll('[data-copy-opt]').forEach((pill) => {
