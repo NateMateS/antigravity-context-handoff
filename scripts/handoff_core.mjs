@@ -70,6 +70,7 @@ export const DEFAULT_CONFIG = {
   recoverSubagentsAfterCompaction: true,
   autoContinueAfterCompaction: true,
   enforceFirmOnStop: true,
+  archiveSourceOnHandoff: true,
   maxUserMessagesChars: 12_000,
   maxSingleMessageChars: 2_000,
   maxSkillChars: 40_000,
@@ -164,6 +165,7 @@ export function saveUserConfig(updates) {
   for (const bkey of [
     'autoContinueAfterCompaction',
     'enforceFirmOnStop',
+    'archiveSourceOnHandoff',
     'skipSubagentsForNotices',
     'recoverSubagentsAfterCompaction',
   ]) {
@@ -178,6 +180,7 @@ export function saveUserConfig(updates) {
     minGrowthAfterReset: next.minGrowthAfterReset,
     autoContinueAfterCompaction: next.autoContinueAfterCompaction,
     enforceFirmOnStop: next.enforceFirmOnStop,
+    archiveSourceOnHandoff: next.archiveSourceOnHandoff,
     skipSubagentsForNotices: next.skipSubagentsForNotices,
     recoverSubagentsAfterCompaction: next.recoverSubagentsAfterCompaction,
   };
@@ -1706,6 +1709,7 @@ export function buildStatusSnapshot({ conversationId = null, includeSubagents = 
       firmWindowRatio: Number(cfg.firmWindowRatio),
       autoContinueAfterCompaction: Boolean(cfg.autoContinueAfterCompaction),
       enforceFirmOnStop: Boolean(cfg.enforceFirmOnStop),
+      archiveSourceOnHandoff: Boolean(cfg.archiveSourceOnHandoff),
       skipSubagentsForNotices: Boolean(cfg.skipSubagentsForNotices),
       recoverSubagentsAfterCompaction: Boolean(cfg.recoverSubagentsAfterCompaction),
     },

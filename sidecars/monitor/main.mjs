@@ -211,14 +211,23 @@ export function createMonitorHandlers() {
       const targetId = String(data.targetId || '').trim();
       if (!sourceId || !targetId) return { ok: false };
       try {
+        const cfg = core.loadConfig();
         const src = await callConversationService('GetConversation', { conversationId: sourceId });
-        const existing = src?.annotations?.conversationGroupId || src?.conversation?.annotations?.conversationGroupId || '';
+        const conv = src?.conversation || src || {};
+        const existing = conv?.annotations?.conversationGroupId || '';
+        const srcTitle = String(conv?.annotations?.title || '').trim();
         const groupId = existing || `handoff-${sourceId.slice(0, 12)}`;
+        const srcAnn = cfg.archiveSourceOnHandoff
+          ? { conversationGroupId: groupId, archived: true }
+          : { conversationGroupId: groupId };
+        const tgtAnn = srcTitle
+          ? { conversationGroupId: groupId, title: srcTitle }
+          : { conversationGroupId: groupId };
         await Promise.allSettled([
-          callConversationService('UpdateConversation', { conversationId: sourceId, annotations: { conversationGroupId: groupId } }),
-          callConversationService('UpdateConversation', { conversationId: targetId, annotations: { conversationGroupId: groupId } }),
+          callConversationService('UpdateConversation', { conversationId: sourceId, annotations: srcAnn }),
+          callConversationService('UpdateConversation', { conversationId: targetId, annotations: tgtAnn }),
         ]);
-        return { ok: true, groupId };
+        return { ok: true, groupId, archived: Boolean(cfg.archiveSourceOnHandoff) };
       } catch {
         return { ok: false };
       }

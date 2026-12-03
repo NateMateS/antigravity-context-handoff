@@ -26,6 +26,6 @@ for d in scripts skills sidecars assets; do
 done
 
 echo ""
-echo "Installed Context Handoff v2.8.0 to: $TARGET_DIR"
+echo "Installed Context Handoff v2.9.0 to: $TARGET_DIR"
 echo "User threshold overrides live in Antigravity's PLUGIN_DATA/config.json and survive updates."
 echo "Open the sidecar panel from the '+' side-pane menu or via [Context Handoff](sidecar://context-handoff/monitor/)."

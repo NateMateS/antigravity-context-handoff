@@ -157,6 +157,7 @@
     $('cfg-growth').value = String(Math.round(cfg.minGrowthAfterReset / 1000));
     $('cfg-autocont').checked = Boolean(cfg.autoContinueAfterCompaction);
     $('cfg-stop').checked = Boolean(cfg.enforceFirmOnStop);
+    if ($('cfg-archive')) $('cfg-archive').checked = Boolean(cfg.archiveSourceOnHandoff);
   }
 
   // Build smooth cubic path for continuous growth, preserving sharp vertical drops at compaction cliffs
@@ -963,6 +964,7 @@
           minGrowthAfterReset: Math.round(growthK * 1000),
           autoContinueAfterCompaction: autoCont,
           enforceFirmOnStop: stopEnf,
+          archiveSourceOnHandoff: $('cfg-archive') ? $('cfg-archive').checked : true,
           conversationId: selectedConvId || undefined,
         }),
       });

@@ -69,8 +69,8 @@ async function createConversation({ title, model, projectId, promptText, tags })
   return callConvService('CreateConversation', payload);
 }
 
-async function groupChainConversations(sourceId, newId, rootId) {
-  if (!sourceId || !newId) return '';
+async function groupAndArchiveChain(sourceId, newId, rootId, { archiveSource = true } = {}) {
+  if (!sourceId || !newId) return { groupId: '', archived: false };
   try {
     let groupId = '';
     try {
@@ -80,11 +80,23 @@ async function groupChainConversations(sourceId, newId, rootId) {
       // ignore
     }
     if (!groupId) groupId = `handoff-${String(rootId || sourceId).slice(0, 12)}`;
+    const srcAnn = archiveSource ? { conversationGroupId: groupId, archived: true } : { conversationGroupId: groupId };
     await Promise.allSettled([
-      callConvService('UpdateConversation', { conversationId: sourceId, annotations: { conversationGroupId: groupId } }),
+      callConvService('UpdateConversation', { conversationId: sourceId, annotations: srcAnn }),
       callConvService('UpdateConversation', { conversationId: newId, annotations: { conversationGroupId: groupId } }),
     ]);
-    return groupId;
+    return { groupId, archived: Boolean(archiveSource) };
+  } catch {
+    return { groupId: '', archived: false };
+  }
+}
+
+async function fetchSourceTitle(sourceId) {
+  if (!sourceId) return '';
+  try {
+    const src = await callConvService('GetConversation', { conversationId: sourceId });
+    const conv = src?.conversation || src || {};
+    return String(conv?.annotations?.title || '').trim();
   } catch {
     return '';
   }
@@ -171,7 +183,8 @@ async function main() {
   const curTokens = Number(parsed.latestTokens || 0);
   const targetModel = args.model || parsed.model || 'pro';
   const projectId = process.env.ANTIGRAVITY_PROJECT_ID || '';
-  const title = args.title.trim() || `Handoff #${handoffNum} (from ${rootConv.slice(0, 8)})`;
+  const inheritedTitle = args.title.trim() || (!args.forCompact && !args.dryRun ? await fetchSourceTitle(convId) : '');
+  const title = inheritedTitle || `Handoff #${handoffNum} (from ${rootConv.slice(0, 8)})`;
 
   const makeSeed = (recordedBlock) =>
     `<!-- handoff-lineage: ${lineagePath} -->\n` +
@@ -217,12 +230,14 @@ async function main() {
       tags: ['handoff', `handoff-${handoffNum}`, `root-${rootConv.slice(0, 8)}`],
     });
     const newConv = resp?.conversation?.id || '';
-    const groupId = await groupChainConversations(convId, newConv, rootConv);
+    const { groupId, archived } = await groupAndArchiveChain(convId, newConv, rootConv, {
+      archiveSource: Boolean(cfg.archiveSourceOnHandoff),
+    });
     if (newConv) {
       try {
         writeFileSync(
           join(artifactDir, 'handoff-redirect.json'),
-          JSON.stringify({ targetId: newConv, title, groupId, createdAt: Date.now() }) + '\n',
+          JSON.stringify({ targetId: newConv, title, groupId, archived, createdAt: Date.now() }) + '\n',
           'utf-8',
         );
       } catch {
@@ -235,6 +250,7 @@ async function main() {
       rootConversationId: rootConv,
       newConversationId: newConv,
       groupId,
+      sourceArchived: archived,
       handoffNum,
       model: targetModel,
       tokensAtHandoff: curTokens,
@@ -243,6 +259,7 @@ async function main() {
     });
     console.log(`CREATED_CONVERSATION_ID=${newConv}`);
     if (groupId) console.log(`GROUP_ID=${groupId}`);
+    if (archived) console.log(`SOURCE_ARCHIVED=true`);
     console.log(`HANDOFF_NUM=${handoffNum}`);
     console.log(`LINK=[${title}](conversation://${newConv})`);
     console.log(`ARCHIVE=${archivePath}`);
