@@ -14,7 +14,7 @@
     <nav class="seg-nav" role="tablist" aria-label="Context Handoff views">
       <button type="button" role="tab" class="tab seg-tab active" data-tab="monitor" aria-selected="true">Monitor</button>
       <button type="button" role="tab" class="tab seg-tab" data-tab="archives" aria-selected="false">Archives<span id="cnt-archives" class="tab-count"></span></button>
-      <button type="button" role="tab" class="tab seg-tab" data-tab="sessions" aria-selected="false">Sessions<span id="cnt-sessions" class="tab-count"></span></button>
+      <button type="button" role="tab" class="tab seg-tab" data-tab="sessions" aria-selected="false">Chain<span id="cnt-sessions" class="tab-count"></span></button>
     </nav>
     <div class="topbar-right">
       <span id="run-state" class="run hidden" role="status" aria-live="polite"></span>
@@ -139,7 +139,7 @@
         <label class="set-row clickable">
           <div class="set-copy">
             <div class="set-label">Auto-archive superseded chat on handoff</div>
-            <div class="set-desc">Archive the old chat in Antigravity's left sidebar once the fresh handoff chat takes over (kept grouped &amp; linked).</div>
+            <div class="set-desc">Archive the old chat in Antigravity's left sidebar once the fresh handoff chat takes over (still accessible in the Chain tab).</div>
           </div>
           <span class="switch">
             <input id="cfg-archive" type="checkbox">

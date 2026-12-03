@@ -1740,6 +1740,27 @@ export function buildStatusSnapshot({ conversationId = null, includeSubagents = 
     }
   }
 
+  // Ensure every conversation in the active chat's handoff chain is present in `sessions`,
+  // even if older than `maxSessions`.
+  const seenIds = new Set(sessions.map((s) => s.conversationId));
+  if (active && !seenIds.has(active.conversationId)) {
+    sessions.unshift(active);
+    seenIds.add(active.conversationId);
+  }
+  const activeRoot = active?.rootConversationId || active?.conversationId || '';
+  if (activeRoot) {
+    for (const [, cid, bdir] of candidates) {
+      if (seenIds.has(cid)) continue;
+      if (cid === activeRoot || cid === active?.sourceConversationId) {
+        const s = summarizeConversationCached(cid, bdir, cfg, false);
+        if (s) {
+          sessions.push(s);
+          seenIds.add(cid);
+        }
+      }
+    }
+  }
+
   return {
     generatedAt: new Date().toISOString(),
     active,

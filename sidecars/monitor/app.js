@@ -751,93 +751,97 @@
     return groups;
   }
 
-  function renderSessionRow(s, { curId, isChild = false, chainMeta = null }) {
-    const isHost = hostConvId && s.conversationId === hostConvId;
-    const isSel = s.conversationId === curId;
-    const pct = Math.min(100, Math.max(2, s.windowPct));
-    const hopLabel = isChild
-      ? Number(s.handoffNum || 0) > 0
-        ? `Handoff #${s.handoffNum}`
-        : 'Original'
-      : '';
-    const titleHtml = isChild
-      ? `${s.runState === 'running' ? SPINNER : ''}<span class="t" title="${esc(s.title)}">${esc(hopLabel)}</span>${s.archived ? '<span class="tag-arch">Archived</span>' : ''}`
-      : `${s.runState === 'running' ? SPINNER : ''}<span class="t" title="${esc(s.title)}">${esc(s.title)}</span>`;
+  function findCurrentChain(sessions, anchorId) {
+    if (!sessions.length) return [];
+    const groups = groupSessionChains(sessions);
+    if (anchorId) {
+      const match = groups.find((g) => g.all.some((s) => s.conversationId === anchorId));
+      if (match) return match.all;
+    }
+    return groups[0]?.all || [];
+  }
 
-    const toggleHtml = chainMeta
-      ? `<button type="button" class="chain-toggle ${chainMeta.expanded ? 'is-open' : ''}" data-toggle-chain="${esc(chainMeta.key)}" aria-expanded="${chainMeta.expanded ? 'true' : 'false'}">
-          <span>${chainMeta.count} hops</span>
-          <svg class="chain-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg>
-        </button>`
-      : '';
-
-    return `<div class="flat-row interactive ${isChild ? 'is-child' : ''} ${isSel ? 'is-selected' : ''} ${s.archived ? 'is-archived' : ''}" data-select-conv="${esc(s.conversationId)}">
-      <div class="flat-main">
-        <div class="flat-title">${titleHtml}</div>
-        <div class="flat-sub num">
-          <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
-          <span>·</span>
-          <span>${fmtAgo(s.updatedAt)}</span>
-          ${isHost ? '<span class="tag-here">This tab</span>' : ''}
-          ${toggleHtml}
-        </div>
-      </div>
-      <div class="flat-right">
-        <span class="sess-bar-wrap"><span class="sess-bar-fill ${esc(s.stage)}" style="width:${pct}%"></span></span>
-        ${!isHost ? `<button type="button" class="link-btn" data-jump-conv="${esc(s.conversationId)}">Open</button>` : ''}
-      </div>
-    </div>`;
+  function hopLabelOf(s) {
+    return Number(s.handoffNum || 0) > 0 ? `Handoff #${s.handoffNum}` : 'Original';
   }
 
   function renderSessions(snap) {
     const sessions = snap.sessions || [];
-    const groups = groupSessionChains(sessions);
-    $('cnt-sessions').textContent = groups.length ? String(groups.length) : '';
+    const curId = snap.active?.conversationId || selectedConvId;
+    const anchorId = hostConvId || curId;
+    const chain = findCurrentChain(sessions, anchorId);
+    $('cnt-sessions').textContent = chain.length > 1 ? String(chain.length) : '';
 
-    if (!groups.length) {
-      $('sessions-list').innerHTML = '<div class="empty">No active sessions found.</div>';
+    if (!chain.length) {
+      $('sessions-list').innerHTML = '<div class="empty">No handoff lineage recorded for this conversation yet.</div>';
       return;
     }
 
-    const curId = snap.active?.conversationId || selectedConvId;
+    const byId = new Map(chain.map((s) => [s.conversationId, s]));
+    const childCountBySource = new Map();
+    for (const s of chain) {
+      if (s.sourceConversationId && byId.has(s.sourceConversationId)) {
+        childCountBySource.set(s.sourceConversationId, (childCountBySource.get(s.sourceConversationId) || 0) + 1);
+      }
+    }
+
+    const headTitle = chain[0]?.title || 'Current conversation';
+    const hasBranch = [...childCountBySource.values()].some((n) => n > 1);
+
     $('sessions-list').innerHTML = `
-      <div class="flat-list">
-        ${groups
-          .map((g) => {
-            if (!g.children.length) {
-              return renderSessionRow(g.head, { curId });
-            }
-            const containsActive = g.all.some(
-              (s) => s.conversationId === curId || (hostConvId && s.conversationId === hostConvId),
-            );
-            const expanded = chainExpanded.has(g.key) ? chainExpanded.get(g.key) : containsActive;
-            const headHtml = renderSessionRow(g.head, {
-              curId,
-              chainMeta: { key: g.key, count: g.all.length, expanded },
-            });
-            const childrenHtml = expanded
-              ? `<div class="chain-children">${g.children.map((c) => renderSessionRow(c, { curId, isChild: true })).join('')}</div>`
-              : '';
-            return `<div class="session-chain">${headHtml}${childrenHtml}</div>`;
+      <div class="chain-head">
+        <div class="chain-head-title" title="${esc(headTitle)}">${esc(headTitle)}</div>
+        <span class="chain-head-meta num">${chain.length} ${chain.length === 1 ? 'hop' : 'hops'}${hasBranch ? ' · branched' : ''}</span>
+      </div>
+      <div class="chain-timeline">
+        ${chain
+          .map((s, idx) => {
+            const isHost = Boolean(hostConvId && s.conversationId === hostConvId);
+            const isSel = s.conversationId === curId;
+            const pct = Math.min(100, Math.max(2, s.windowPct));
+            const src = s.sourceConversationId ? byId.get(s.sourceConversationId) : null;
+            const showFrom = Boolean(src && hasBranch);
+            const isLast = idx === chain.length - 1;
+            const nodeCls = isHost ? 'is-current' : s.archived ? 'is-archived' : '';
+            return `<div class="chain-item ${isLast ? 'is-last' : ''}">
+              <div class="chain-rail" aria-hidden="true">
+                <span class="chain-node ${nodeCls}"></span>
+                ${!isLast ? '<span class="chain-line"></span>' : ''}
+              </div>
+              <div class="flat-row interactive chain-card ${isSel ? 'is-selected' : ''} ${s.archived ? 'is-archived' : ''}" data-select-conv="${esc(s.conversationId)}">
+                <div class="flat-main">
+                  <div class="flat-title">
+                    ${s.runState === 'running' ? SPINNER : ''}
+                    <span class="t">${esc(hopLabelOf(s))}</span>
+                    ${isHost ? '<span class="tag-here">This tab</span>' : ''}
+                    ${s.archived ? '<span class="tag-arch">Archived</span>' : ''}
+                  </div>
+                  <div class="flat-sub num">
+                    <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
+                    <span>·</span>
+                    <span>${fmtAgo(s.updatedAt)}</span>
+                    ${showFrom ? `<span>·</span><span class="chain-from">from ${esc(hopLabelOf(src))}</span>` : ''}
+                  </div>
+                </div>
+                <div class="flat-right">
+                  <span class="sess-bar-wrap"><span class="sess-bar-fill ${esc(s.stage)}" style="width:${pct}%"></span></span>
+                  ${!isHost ? `<button type="button" class="link-btn" data-jump-conv="${esc(s.conversationId)}">Open</button>` : ''}
+                </div>
+              </div>
+            </div>`;
           })
           .join('')}
       </div>
+      ${
+        chain.length === 1
+          ? '<p class="chain-note">No earlier hops yet. Once this conversation hands off to a fresh chat, the full lineage appears here.</p>'
+          : ''
+      }
     `;
-
-    document.querySelectorAll('[data-toggle-chain]').forEach((btn) => {
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const key = btn.getAttribute('data-toggle-chain');
-        if (!key) return;
-        const cur = btn.classList.contains('is-open');
-        chainExpanded.set(key, !cur);
-        renderSessions(lastSnapshot);
-      });
-    });
 
     document.querySelectorAll('[data-select-conv]').forEach((row) => {
       row.addEventListener('click', (e) => {
-        if (e.target.closest('[data-jump-conv]') || e.target.closest('[data-toggle-chain]')) return;
+        if (e.target.closest('[data-jump-conv]')) return;
         const cid = row.getAttribute('data-select-conv');
         if (!cid) return;
         selectedConvId = cid;
