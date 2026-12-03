@@ -1632,11 +1632,24 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
   const hasLatest = existsSync(join(brainDir, 'handoff-latest.md'));
   const hasChainSeed = existsSync(join(brainDir, 'handoff-chain-seed.md'));
   const trajectory = readTokenSeriesCached(tp, 72);
+  let handoffRedirect = null;
+  try {
+    const rp = join(brainDir, 'handoff-redirect.json');
+    if (existsSync(rp)) {
+      const rd = JSON.parse(readFileSync(rp, 'utf-8'));
+      if (rd?.targetId && Date.now() - Number(rd.createdAt || 0) <= 25_000) {
+        handoffRedirect = { targetId: String(rd.targetId), title: String(rd.title || ''), createdAt: Number(rd.createdAt) };
+      }
+    }
+  } catch {
+    // ignore
+  }
   return {
     ...base,
     handoffFiles,
     hasLatestHandoff: hasLatest,
     hasReadyChainSeed: hasChainSeed || hasLatest,
+    handoffRedirect,
     uploadedImages: findUploadedImages(brainDir),
     trajectory,
   };

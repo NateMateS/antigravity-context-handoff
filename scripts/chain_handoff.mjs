@@ -39,17 +39,13 @@ function nextArchivePath(artifactDir, startNum) {
   return { num: n, path: join(artifactDir, `handoff-${n}.md`) };
 }
 
-async function createConversation({ title, model, projectId, promptText, tags }) {
+async function callConvService(method, payload) {
   const addr = process.env.ANTIGRAVITY_LS_ADDRESS;
   const csrf = process.env.ANTIGRAVITY_CSRF_TOKEN;
   if (!addr || !csrf) {
     throw new Error('ANTIGRAVITY_LS_ADDRESS / ANTIGRAVITY_CSRF_TOKEN not set in environment.');
   }
-  const payload = { title, tags, prompt: [{ text: promptText }] };
-  if (projectId) payload.projectId = projectId;
-  if (model) payload.model = model;
-
-  const res = await fetch(`http://${addr}/product.v1.ConversationService/CreateConversation`, {
+  const res = await fetch(`http://${addr}/product.v1.ConversationService/${method}`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -61,9 +57,37 @@ async function createConversation({ title, model, projectId, promptText, tags })
   });
   const text = await res.text();
   if (!res.ok) {
-    throw new Error(`CreateConversation HTTP ${res.status}: ${text}`);
+    throw new Error(`${method} HTTP ${res.status}: ${text}`);
   }
-  return JSON.parse(text);
+  return text ? JSON.parse(text) : {};
+}
+
+async function createConversation({ title, model, projectId, promptText, tags }) {
+  const payload = { title, tags, prompt: [{ text: promptText }] };
+  if (projectId) payload.projectId = projectId;
+  if (model) payload.model = model;
+  return callConvService('CreateConversation', payload);
+}
+
+async function groupChainConversations(sourceId, newId, rootId) {
+  if (!sourceId || !newId) return '';
+  try {
+    let groupId = '';
+    try {
+      const src = await callConvService('GetConversation', { conversationId: sourceId });
+      groupId = src?.annotations?.conversationGroupId || src?.conversation?.annotations?.conversationGroupId || '';
+    } catch {
+      // ignore
+    }
+    if (!groupId) groupId = `handoff-${String(rootId || sourceId).slice(0, 12)}`;
+    await Promise.allSettled([
+      callConvService('UpdateConversation', { conversationId: sourceId, annotations: { conversationGroupId: groupId } }),
+      callConvService('UpdateConversation', { conversationId: newId, annotations: { conversationGroupId: groupId } }),
+    ]);
+    return groupId;
+  } catch {
+    return '';
+  }
 }
 
 async function main() {
@@ -193,11 +217,24 @@ async function main() {
       tags: ['handoff', `handoff-${handoffNum}`, `root-${rootConv.slice(0, 8)}`],
     });
     const newConv = resp?.conversation?.id || '';
+    const groupId = await groupChainConversations(convId, newConv, rootConv);
+    if (newConv) {
+      try {
+        writeFileSync(
+          join(artifactDir, 'handoff-redirect.json'),
+          JSON.stringify({ targetId: newConv, title, groupId, createdAt: Date.now() }) + '\n',
+          'utf-8',
+        );
+      } catch {
+        // ignore
+      }
+    }
     core.logTelemetry({
       event: 'chained_handoff_created',
       sourceConversationId: convId,
       rootConversationId: rootConv,
       newConversationId: newConv,
+      groupId,
       handoffNum,
       model: targetModel,
       tokensAtHandoff: curTokens,
@@ -205,6 +242,7 @@ async function main() {
       archivePath,
     });
     console.log(`CREATED_CONVERSATION_ID=${newConv}`);
+    if (groupId) console.log(`GROUP_ID=${groupId}`);
     console.log(`HANDOFF_NUM=${handoffNum}`);
     console.log(`LINK=[${title}](conversation://${newConv})`);
     console.log(`ARCHIVE=${archivePath}`);

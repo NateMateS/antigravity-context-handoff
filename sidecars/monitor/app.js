@@ -750,12 +750,27 @@
     });
   }
 
+  let lastRedirectTarget = '';
+
   function renderAll(snap) {
     lastSnapshot = snap;
     const viewingOther = Boolean(hostConvId && snap.active && snap.active.conversationId !== hostConvId);
     $('other-banner').classList.toggle('hidden', !viewingOther);
     if (viewingOther) {
       $('other-banner-text').textContent = `Inspecting ${snap.active.shortId} (not this tab)`;
+    }
+    const redir = snap.active?.handoffRedirect;
+    if (
+      redir?.targetId &&
+      !viewingOther &&
+      hostConvId &&
+      redir.targetId !== hostConvId &&
+      redir.targetId !== lastRedirectTarget &&
+      sc?.ui?.toggleConversation
+    ) {
+      lastRedirectTarget = redir.targetId;
+      showToast('ok', `Handed off — switching to fresh chat (${redir.targetId.slice(0, 8)}).`);
+      sc.ui.toggleConversation(redir.targetId);
     }
     renderMonitor(snap);
     renderArchives(snap);
@@ -844,6 +859,13 @@
           created?.id ||
           created?.conversation?.id ||
           '';
+        if (newId) {
+          void sc.fetch('/api/group-chain', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ sourceId: act.conversationId, targetId: newId }),
+          }).catch(() => {});
+        }
         const kind = seedData.hasModelHandoff ? 'staged handoff + verbatim record' : 'verbatim record';
         if (newId && sc.ui?.toggleConversation) {
           showToast('ok', `Started fresh chat (${newId.slice(0, 8)}) with ${kind}.`, {

@@ -140,6 +140,7 @@ function computeEtag(snapshot) {
           act.softTokens,
           act.firmTokens,
           act.runState,
+          act.handoffRedirect?.targetId || '',
           act.trajectory?.points?.length || 0,
           (act.handoffFiles || []).map((f) => `${f.name}:${f.bytes}:${f.updatedAt}`),
         ]
@@ -204,6 +205,24 @@ export function createMonitorHandlers() {
         });
       }
     },
+
+    async groupChain(data = {}) {
+      const sourceId = String(data.sourceId || '').trim();
+      const targetId = String(data.targetId || '').trim();
+      if (!sourceId || !targetId) return { ok: false };
+      try {
+        const src = await callConversationService('GetConversation', { conversationId: sourceId });
+        const existing = src?.annotations?.conversationGroupId || src?.conversation?.annotations?.conversationGroupId || '';
+        const groupId = existing || `handoff-${sourceId.slice(0, 12)}`;
+        await Promise.allSettled([
+          callConversationService('UpdateConversation', { conversationId: sourceId, annotations: { conversationGroupId: groupId } }),
+          callConversationService('UpdateConversation', { conversationId: targetId, annotations: { conversationGroupId: groupId } }),
+        ]);
+        return { ok: true, groupId };
+      } catch {
+        return { ok: false };
+      }
+    },
   };
 }
 
@@ -225,6 +244,7 @@ function startSidecar() {
   app.api('/api/config', (data) => handlers.saveConfig(data), 'POST');
   app.api('/api/artifact', (data) => handlers.readArtifact(data), 'GET');
   app.api('/api/chain-seed', (data) => handlers.buildChainSeed(data), 'POST');
+  app.api('/api/group-chain', (data) => handlers.groupChain(data), 'POST');
 
   app.run();
 }
