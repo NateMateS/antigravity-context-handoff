@@ -271,7 +271,13 @@ button { cursor: pointer; }
 .main {
   position: relative;
   z-index: 1;
-  padding: 4px var(--inline) 20px;
+  padding: 4px var(--inline) 16px;
+}
+
+#monitor-root {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100vh - 76px);
 }
 
 .tab-body { display: none; }
@@ -952,7 +958,7 @@ button { cursor: pointer; }
 .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; }
 
 /* ------------------------------------------------------------------ */
-/* ZONE 3: Scannable Activity Ledger                                  */
+/* Bottom Rail: Collapsible History Disclosure                        */
 /* ------------------------------------------------------------------ */
 .sec-kicker {
   font-size: 11px;
@@ -963,8 +969,79 @@ button { cursor: pointer; }
   margin-bottom: 10px;
 }
 
-.tl-card {
-  padding: 0;
+.history-rail {
+  margin-top: auto;
+  padding-top: 24px;
+}
+
+.history-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  padding: 9px 2px;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: transparent;
+  color: var(--fg-muted);
+  font-size: 11.5px;
+  text-align: left;
+  transition: color 120ms ease;
+}
+.history-toggle:hover { color: var(--fg); }
+
+.history-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.history-last {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--fg-muted);
+}
+.history-toggle:hover .history-last { color: var(--fg-2); }
+
+.history-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+.history-toggle:hover .history-right { color: var(--fg-muted); }
+
+.history-chev {
+  width: 13px;
+  height: 13px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition: transform 140ms ease;
+}
+.history-toggle.is-open .history-chev {
+  transform: rotate(180deg);
+}
+
+.history-drawer {
+  padding: 4px 2px 2px;
+  border-top: 1px dashed var(--line);
+}
+
+.history-empty {
+  padding: 10px 2px 2px;
+  border-top: 1px solid var(--line);
+  font-size: 11px;
+  color: var(--fg-faint);
 }
 
 .tl-row {

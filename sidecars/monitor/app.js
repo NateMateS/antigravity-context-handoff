@@ -383,7 +383,7 @@
       '</svg>',
   };
 
-  let showAllEvents = false;
+  let historyOpen = false;
 
   function renderMonitor(snap) {
     const act = snap.active;
@@ -429,8 +429,8 @@
     const allEvs = (snap.recentEvents || []).filter(
       (e) => !e.conversationId || e.conversationId === act.conversationId,
     );
-    const listEvs = allEvs.length ? allEvs : (snap.recentEvents || []);
-    const visibleEvs = showAllEvents ? listEvs.slice(0, 12) : listEvs.slice(0, 3);
+    const listEvs = (allEvs.length ? allEvs : (snap.recentEvents || [])).slice(0, 12);
+    const latestEv = listEvs.length ? describeEvent(listEvs[0]) : null;
 
     const stageBadge = hasDraft
       ? '<span class="wf-tag is-ok">Draft ready</span>'
@@ -577,40 +577,45 @@
         }
       </section>
 
-      <!-- ZONE 3: RECENT LIFECYCLE ACTIVITY -->
-      <section class="activity" aria-label="Recent activity">
-        <div class="zone-head">
-          <h2 class="zone-title">Recent activity</h2>
-          ${
-            listEvs.length > 3
-              ? `<button type="button" class="link-btn" id="btn-toggle-events">${showAllEvents ? 'Show less' : `Show all (${Math.min(12, listEvs.length)})`}</button>`
-              : listEvs.length
-              ? `<span class="zone-meta num">${listEvs.length} ${listEvs.length === 1 ? 'event' : 'events'}</span>`
-              : ''
-          }
-        </div>
+      <!-- BOTTOM RAIL: COLLAPSIBLE HISTORY DISCLOSURE -->
+      <footer class="history-rail" aria-label="Session history">
         ${
-          visibleEvs.length
-            ? `<div class="tl-card">${visibleEvs
-                .map((e) => {
-                  const d = describeEvent(e);
-                  return `<div class="tl-row">
-                    <span class="tl-rail"><span class="tl-dot ${esc(d.kind)}"></span></span>
-                    <div class="tl-body">
-                      <span class="tl-lbl">${esc(d.label)}</span>
-                      ${d.detail ? `<span class="tl-detail num">${esc(d.detail)}</span>` : ''}
-                    </div>
-                    <span class="tl-time num">${fmtAgo(e.ts)}</span>
-                  </div>`;
-                })
-                .join('')}</div>`
-            : '<div class="empty">No threshold or compaction events recorded yet.</div>'
+          listEvs.length
+            ? `<button type="button" class="history-toggle ${historyOpen ? 'is-open' : ''}" id="btn-toggle-history" aria-expanded="${historyOpen ? 'true' : 'false'}">
+                <span class="history-summary">
+                  <span class="tl-dot ${esc(latestEv.kind)}"></span>
+                  <span class="history-last">${esc(latestEv.label)}${latestEv.detail ? ` <span class="tl-detail num">${esc(latestEv.detail)}</span>` : ''}</span>
+                  <span class="tl-time num">· ${fmtAgo(listEvs[0].ts)}</span>
+                </span>
+                <span class="history-right num">
+                  <span>History (${listEvs.length})</span>
+                  <svg class="history-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg>
+                </span>
+              </button>
+              ${
+                historyOpen
+                  ? `<div class="history-drawer">${listEvs
+                      .map((e) => {
+                        const d = describeEvent(e);
+                        return `<div class="tl-row">
+                          <span class="tl-rail"><span class="tl-dot ${esc(d.kind)}"></span></span>
+                          <div class="tl-body">
+                            <span class="tl-lbl">${esc(d.label)}</span>
+                            ${d.detail ? `<span class="tl-detail num">${esc(d.detail)}</span>` : ''}
+                          </div>
+                          <span class="tl-time num">${fmtAgo(e.ts)}</span>
+                        </div>`;
+                      })
+                      .join('')}</div>`
+                  : ''
+              }`
+            : '<div class="history-empty">No compaction or threshold events recorded yet.</div>'
         }
-      </section>
+      </footer>
     `;
 
-    $('btn-toggle-events')?.addEventListener('click', () => {
-      showAllEvents = !showAllEvents;
+    $('btn-toggle-history')?.addEventListener('click', () => {
+      historyOpen = !historyOpen;
       renderMonitor(lastSnapshot);
     });
 
