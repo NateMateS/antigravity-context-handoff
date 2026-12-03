@@ -13,15 +13,16 @@ An Antigravity-native plugin inspired by [NateMateS/context-handoff](https://git
    - **1-click open anywhere:** open from the side pane **`+` menu → Context Handoff**, or click the `[Context Handoff](sidecar://context-handoff/monitor/)` pill directly in chat or threshold banners.
    - **Live telemetry (ETag + mtime-cached 2.5s polling, zero model tokens):** exact tokens (`101k / 1,000k`), % of window, visual **Soft (`300k`)** and **Firm (`450k`)** threshold pins, **Cached vs. New** token split (cache hit %), 20-step median `tok/step` pace (once ≥10 steps exist), estimated steps remaining, peak tokens, compaction count, and saved archives (with in-panel Preview and 1-click Open in side pane).
    - **One-Click Actions (explicitly bound to target session):**
-     - **Prepare 8-Section Handoff** (`--for-compact`)
-     - **Chain Staged Handoff -> New Chat** — builds a guaranteed-fresh seed, starts a brand-new conversation on the **same model & project** via Antigravity's unsandboxed sidecar API (bypassing terminal HTTP 403), and **jumps straight into the new chat** (`toggleConversation`)
-     - **Run `/compact`**
+     - **Hand off to new chat** — writes a validated 8-section summary + full record, starts a fresh chained conversation on the **same model & project**, and switches straight into it (`toggleConversation`; auto-completes via the unsandboxed sidecar API if terminal HTTP is blocked)
+     - **Prepare for `/compact`** — stages (or refreshes) a validated 8-section `--for-compact` draft so `/compact` restores full context in the same tab
+     - **Quick transfer (no AI summary)** — instant zero-LLM-turn jump to a fresh chained chat with customizable `Messages`, `Files`, `Git`, `Skills`, and `Commands` pills
+   - **Chain Navigation, Subagents, Search & Archives:** branch-aware Chain timeline with collapsible subagent pills, VSCode-style `Ctrl+F` cross-chain + subagent search, and chain-wide Archives preview.
    - **Live Settings Panel:** edit thresholds & toggles live without polling ever clobbering unsaved inputs. Overrides persist in `PLUGIN_DATA/config.json` and survive plugin updates.
 
 2. **Threshold Awareness (`PreInvocation` + `Stop`)**
    - **Soft notice (`300k` default, capped at `60%` of window):** shows room remaining (tokens + steps once ≥10 steps measured) with disciplined stopping-point rules — finish what builds on loaded context, hand off before fresh reading, never stop right after reading/tracing or asking a question.
-   - **Firm notice (`450k` default, capped at `80%` of window):** stops new large tasks and asks for a durable `STATE` block or validated 8-section handoff + `/compact` or chained transfer.
-   - **Mechanism-level `Stop` enforcement:** if a top-level turn finishes normally (`NO_TOOL_CALL`) past the firm threshold without a `STATE` block (plain or Markdown heading) or recent `handoff-latest.md`, `Stop` asks **once** before stopping — zero `PreToolUse` per-tool latency.
+   - **Firm notice (`450k` default, capped at `80%` of window):** stops new large tasks and triggers a validated 8-section handoff (Mode A direct transfer or `--for-compact`).
+   - **Mechanism-level `Stop` enforcement:** if a top-level turn finishes normally (`NO_TOOL_CALL`) past the firm threshold without a recent validated `handoff-latest.md`, `Stop` asks **once** before stopping — zero `PreToolUse` per-tool latency.
    - **Inline UI banners (`metadata.user_markdown`):** surfaces Soft, Firm, and Compaction status banners cleanly in the chat timeline alongside a 1-click `[Context Handoff](sidecar://context-handoff/monitor/)` pill.
    - **Subagent-safe:** subagents are automatically detected (`ANTIGRAVITY_SOURCE_METADATA` matched strictly to `conversationId`, plus step-0 transcript check) and never spammed with soft/firm notices or chained-session prompts.
 
@@ -41,7 +42,7 @@ An Antigravity-native plugin inspired by [NateMateS/context-handoff](https://git
 | Section | What it captures |
 |---|---|
 | **Reading rules & provenance** | User's words always win (later beats earlier); recorded sections are exact as of capture; model handoff/summary is best understanding — verify anything marked unverified. |
-| **Skills loaded** | Loaded `SKILL.md` names & paths (excluding `handoff` itself); carries full skill text up to `40,000` chars on chained new-session transfers. |
+| **Skills loaded** | Smart hybrid carrying (excluding `handoff` itself): skills loaded in the **current hop** are carried inline newest-first up to `16,000` chars (with a non-triggering guard); earlier-hop skills are carried as compact `SKILL.md` paths to re-read on demand. |
 | **Verbatim user messages** | Every `USER_EXPLICIT` message + structured `ask_question` answers across the full multi-hop chain, oldest first, multiline-indented so pasted `###` lines can never forge headings. First message always stays; newest fit up to `12,000` chars inline with full text archived in `handoff-messages.md`. |
 | **Latest approved plan** | Latest artifact written with `RequestFeedback: true` or `implementation_plan.md`, verbatim up to `8,000` chars, carried across hops. |
 | **Active task checklist** | Latest `update_steps` list carried across hops (capped at 30 dropping oldest finished first; automatically cleared once all items are `done`/`skipped`). |
@@ -94,7 +95,8 @@ Edit settings live from the **Settings** panel inside the Context Handoff sideca
 | `minGrowthAfterReset` | `40000` | Minimum token growth after session start/compaction before another notice fires (honored directly down to a 10k floor). |
 | `minPaceSteps` / `paceWindow` | `10` / `20` | Minimum deltas required before reporting step estimates, computed as median over the last 20 steps. |
 | `autoContinueAfterCompaction` | `true` | Auto-continue & visibly confirm completion immediately after a `CHECKPOINT` step. |
-| `enforceFirmOnStop` | `true` | Ask once on `NO_TOOL_CALL` turn end past firm threshold if no `STATE` block or recent `handoff-latest.md` was saved. |
+| `enforceFirmOnStop` | `true` | Ask once on `NO_TOOL_CALL` turn end past firm threshold if no recent `handoff-latest.md` was saved. |
+| `archiveSourceOnHandoff` | `true` | Automatically archive the superseded source chat after a chained handoff succeeds. |
 | `skipSubagentsForNotices` | `true` | Keep subagents free of soft/firm notices and stop enforcement. |
 | `recoverSubagentsAfterCompaction` | `true` | Restore verbatim recovery record if a long-lived subagent compacts. |
 

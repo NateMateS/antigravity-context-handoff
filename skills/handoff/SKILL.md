@@ -35,14 +35,14 @@ You can also offer the user a 1-click pill to open the live context monitor pane
 ## Procedure
 
 ### 1. Write the validated 8-section handoff draft
-Write `<Artifact Directory Path>/handoff-draft.md` containing **all 8 required markdown headings** (`chain_handoff.mjs` rejects drafts missing any heading). Focus only on what requires understanding — do *not* duplicate verbatim user messages, approved plans, task lists, git state, file paths, commands, images, or wakeups, which the script records deterministically:
+Write `<Artifact Directory Path>/handoff-draft.md` containing **all 8 required markdown headings** (`chain_handoff.mjs` rejects drafts missing any heading). Name things fully and define any shorthand (the next context has not seen prior prose). Focus only on what requires understanding — do *not* duplicate verbatim user messages, approved plans, task lists, git state, file paths, commands, images, or wakeups, which the script records deterministically:
 
 ```markdown
 ## 1. Goal
-What counts as done, standing user walls/preferences (wherever given, since older messages can drop out of the inline window), and what was approved or ruled out.
+What counts as done, standing user walls/preferences (wherever given, since older messages can drop out of the inline window), and what was approved or ruled out (committing, pushing, deleting, spending, publishing).
 
 ## 2. Status
-Each task/workstream marked done / in progress / not started, and exact state of what is half-done.
+Each task/workstream marked done / in progress / not started, exact state of what is half-done, and the remaining plan in order.
 
 ## 3. Decisions
 What was decided and why, including approaches tried and rejected, so the next context never re-litigates them.
@@ -63,7 +63,7 @@ Subtle traps, invariants, or edge cases the next context would rediscover the ha
 The exact immediate next action and which files/lines to read first (or "Wait for the user: <question>"). Answering the user's latest message comes first if not fully answered.
 ```
 
-*(When continuing an earlier handoff, carry forward every still-valid decision, gotcha, and open question written out directly — never merely pointed to.)*
+*(When continuing an earlier handoff, carry forward every still-valid decision, gotcha, and open question written out directly — drop only what is resolved, and say so.)*
 
 ### 2. Run `chain_handoff.mjs`
 
@@ -83,8 +83,8 @@ Run with Antigravity's bundled `agy-node` (or `node` if outside Antigravity) poi
   *(Pass `--title "<Custom Title>"` only if the user explicitly asked to rename the new chat.)*
   * **On exit code `0`:** The fresh conversation is already created and auto-continuing. Reply concisely linking straight to it:
     `Handed off to a fresh context: [<Title>](conversation://<new-conversation-id>) (archived at <archive-path>).`
-  * **On exit code `4` (terminal HTTP proxy blocked localhost `ConversationService` with HTTP 403):** Do **not** retry blindly. Everything is already staged to `handoff-latest.md`, `handoff-chain-seed.md`, and `handoff-<N>.md` — tell the user concisely and offer:
-    1. Click **Move to a new chat** in [Context Handoff](sidecar://context-handoff/monitor/) (bypasses the terminal proxy via Antigravity's native sidecar API and auto-continues), or
+  * **On exit code `4` (terminal HTTP proxy blocked localhost `ConversationService` with HTTP 403):** Do **not** retry blindly. Everything is already staged to `handoff-latest.md`, `handoff-chain-seed.md`, and `handoff-<N>.md` (and `handoff-pending-chain.json` lets an open Sidecar auto-complete the transfer) — tell the user concisely and offer:
+    1. Click **Hand off to new chat** in [Context Handoff](sidecar://context-handoff/monitor/) (launches immediately via Antigravity's unsandboxed sidecar API and switches over), or
     2. Run `/compact` right here for automatic same-tab recovery.
 
 * **Mode B — Same-Tab Pre-Compaction & Sidecar Staging (`--for-compact`, fallback or explicit same-tab):**
@@ -101,5 +101,5 @@ Run with Antigravity's bundled `agy-node` (or `node` if outside Antigravity) poi
       --for-compact
     ```
   This saves `handoff-latest.md`, `handoff-chain-seed.md`, a numbered archive `handoff-<N>.md`, and `handoff-lineage.json` without creating a new conversation. Then tell the user to either:
-  1. Open [Context Handoff](sidecar://context-handoff/monitor/) and click **Move to a new chat** (launches a fresh auto-continuing conversation on the same model & project via the unsandboxed sidecar API and jumps straight into it), or
+  1. Open [Context Handoff](sidecar://context-handoff/monitor/) and click **Hand off to new chat** (launches a fresh auto-continuing conversation on the same model & project via the unsandboxed sidecar API and jumps straight into it), or
   2. Run `/compact` right here (the plugin automatically restores the verbatim record + `handoff-latest.md` and auto-continues).

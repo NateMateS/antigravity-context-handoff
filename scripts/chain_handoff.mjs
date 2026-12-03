@@ -147,11 +147,11 @@ async function main() {
   const gitState = core.collectGitState(args.cwd);
   const recordedCompact = core.formatRecordedBlock(parsed, gitState, artifactDir, cfg, {
     saveArchive: true,
-    includeSkillBodies: false,
+    includeSkillBodies: 'active',
   });
   const recordedChain = core.formatRecordedBlock(parsed, gitState, artifactDir, cfg, {
     saveArchive: false,
-    includeSkillBodies: false,
+    includeSkillBodies: 'active',
   });
 
   const priorNum = Number(parsed.handoffNum || 0);
@@ -178,6 +178,15 @@ async function main() {
 
   const latestPath = join(artifactDir, 'handoff-latest.md');
   writeFileSync(latestPath, `${modelHandoff}\n`, 'utf-8');
+  try {
+    const st = core.loadState(convId);
+    const live = core.readLiveMetrics(transcriptPath, cfg, { needBaseline: false });
+    st.draftStagedAtStep = Number(live.latestStepIndex ?? -1);
+    st.draftStagedAt = Date.now();
+    core.saveStateAtomic(convId, st);
+  } catch {
+    // ignore state stamp errors
+  }
 
   const nowUtc = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   const curTokens = Number(parsed.latestTokens || 0);

@@ -23,4 +23,4 @@
 ## Subprocesses it runs
 
 - `git status --short --branch` and `git log --oneline -5` (read-only) in the active workspace when assembling a compaction recovery record or handoff archive.
-- Antigravity's own local `agentapi` binary (via `sidecar_sdk`) only when you explicitly click **Prepare**, **Run `/compact`**, or **Chain -> New Chat** in the Sidecar UI.
+- Antigravity's own local `agentapi` binary (via `sidecar_sdk`) only when you explicitly click **Hand off to new chat**, **Prepare for `/compact`**, or **Quick transfer** in the Sidecar UI.

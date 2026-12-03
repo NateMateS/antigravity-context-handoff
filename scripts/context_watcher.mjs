@@ -138,7 +138,7 @@ export function runHook(payload) {
         `Do not start new large tasks in this context. Finish only the immediate atomic step ` +
         `if nearly done, then run the \`handoff\` skill in **Mode A (direct auto-handoff)** to write a validated ` +
         `8-section handoff and automatically create + start a fresh conversation. If Mode A returns exit code 4 ` +
-        `(localhost blocked), surface ${SIDECAR_PILL} so the user can click **Move to a new chat** or **Compact this chat**.`;
+        `(localhost blocked), surface ${SIDECAR_PILL} so the user can click **Hand off to new chat** or **Prepare for /compact**.`;
       userBanner =
         `**Context Firm Threshold:** \`${Math.floor(cur / 1000)}k / ${Math.floor(win / 1000)}k\` tokens ` +
         `(firm \`${Math.floor(firm / 1000)}k\`). Good time to run \`/compact\` or hand off · ${SIDECAR_PILL}`;
@@ -165,8 +165,8 @@ export function runHook(payload) {
         `Hand off before work that needs fresh reading anyway (next task or next part of a multi-part job). ` +
         `The moment right after reading, tracing, or designing is NOT a stopping point (act on what you learned first); ` +
         `pausing to ask the user about in-progress work or waiting for a test run is NOT a stopping point either. ` +
-        `At the next real stopping point, flush a compact STATE block (or run the \`handoff\` skill with \`--for-compact\`) ` +
-        `and offer \`/compact\` or a chained handoff.`;
+        `At the next real stopping point, run the \`handoff\` skill (Mode A to transfer to a fresh chat, or \`--for-compact\` ` +
+        `if staying in this tab) so full context is preserved before the firm threshold.`;
       userBanner =
         `**Context Soft Threshold:** \`${Math.floor(cur / 1000)}k / ${Math.floor(win / 1000)}k\` tokens ` +
         `(~${Math.floor(room / 1000)}k before firm \`${Math.floor(firm / 1000)}k\`) · ${SIDECAR_PILL}`;

@@ -3,8 +3,8 @@
  * 1. Auto-continues immediately after compaction (CHECKPOINT fallback if PostInvocation did not fire),
  *    queuing an inline `user_markdown` banner for PreInvocation so `/compact` never stalls silently.
  * 2. Mechanism-level firm-threshold enforcement with zero PreToolUse lag: when a top-level session
- *    finishes normally (NO_TOOL_CALL) at or past the firm threshold without a STATE block or recent
- *    handoff-latest.md, asks the model ONCE to flush durable state before stopping.
+ *    finishes normally (NO_TOOL_CALL) at or past the firm threshold without a recent validated
+ *    handoff-latest.md, asks the model ONCE to create the handoff before stopping.
  */
 import { existsSync, statSync } from 'node:fs';
 import { join } from 'node:path';
@@ -137,7 +137,7 @@ export function runStop(payload) {
       `(past firm threshold ${firm.toLocaleString('en-US')}) and no validated 8-section handoff (\`handoff-latest.md\`) ` +
       `has been created yet. Before stopping, run the \`handoff\` skill in **Mode A (direct auto-handoff)** to save ` +
       `\`handoff-latest.md\` and automatically create + start a fresh conversation (falling back to Mode B / ` +
-      `[Context Handoff](sidecar://context-handoff/monitor/) -> **Move to a new chat** only on exit code 4).`,
+      `[Context Handoff](sidecar://context-handoff/monitor/) -> **Hand off to new chat** only on exit code 4).`,
   };
 }
 

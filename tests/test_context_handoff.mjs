@@ -535,3 +535,106 @@ test('live Sidecar HTTP server with real sidecar_sdk (status, ETag, config, arti
     rmSync(td, { recursive: true, force: true });
   }
 });
+
+test('v2.16.0 parity: step-based draft freshness, hybrid skill bodies, archive path, MRU files, clean lastReply/userMessages', async () => {
+  const core = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'handoff_core.mjs')).href);
+  const td = mkdtempSync(join(tmpdir(), 'ch-v216-'));
+  try {
+    const cid = 'conv-v216-parity';
+    const bdir = join(td, 'brain', cid);
+    const logsDir = join(bdir, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+
+    // Create two skills: one from an earlier hop (lineage), one read in this hop
+    const oldSkillDir = join(td, 'skills', 'old-skill');
+    const curSkillDir = join(td, 'skills', 'cur-skill');
+    mkdirSync(oldSkillDir, { recursive: true });
+    mkdirSync(curSkillDir, { recursive: true });
+    const oldSkillPath = join(oldSkillDir, 'SKILL.md');
+    const curSkillPath = join(curSkillDir, 'SKILL.md');
+    writeFileSync(oldSkillPath, '# Old Skill\nOLD_SKILL_SECRET_BODY', 'utf-8');
+    writeFileSync(curSkillPath, '# Current Skill\nCUR_SKILL_ACTIVE_BODY', 'utf-8');
+
+    const lineagePath = join(bdir, 'handoff-lineage.json');
+    writeFileSync(
+      lineagePath,
+      JSON.stringify({
+        handoffNum: 1,
+        rootConversationId: 'root-000',
+        userMessages: [{ step: 0, text: 'Original user goal from hop 1' }],
+        skillsLoaded: [['old-skill', oldSkillPath]],
+      }),
+      'utf-8',
+    );
+
+    const tp = join(logsDir, 'transcript.jsonl');
+    const entries = [
+      { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 0, content: `<!-- handoff-lineage: ${lineagePath} -->\nContinuing.` },
+      { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 1, content: 'Implement feature X cleanly' },
+      {
+        type: 'PLANNER_RESPONSE',
+        step_index: 2,
+        model: 'MODEL_GEMINI_PRO',
+        input_tokens: 10000,
+        cache_read_tokens: 20000,
+        content: 'Real answer before handoff started.',
+        tool_calls: [
+          { name: 'read_file', args: { Path: JSON.stringify(curSkillPath) } },
+          { name: 'read_file', args: { Path: JSON.stringify('/repo/a.js') } },
+          { name: 'read_file', args: { Path: JSON.stringify('/repo/b.js') } },
+          { name: 'edit_file', args: { Path: JSON.stringify('/repo/a.js') } },
+          { name: 'edit_file', args: { Path: JSON.stringify('/repo/c.js') } },
+          { name: 'edit_file', args: { Path: JSON.stringify('/repo/a.js') } },
+        ],
+      },
+      { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 3, content: 'Please run the `handoff` skill with `--for-compact` to stage a draft.' },
+      {
+        type: 'PLANNER_RESPONSE',
+        step_index: 4,
+        content: 'Staging handoff meta-chatter that should NOT overwrite lastReply.',
+        tool_calls: [{ name: 'read_file', args: { Path: JSON.stringify('/plugins/context-handoff/skills/handoff/SKILL.md') } }],
+      },
+      { type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 5, content: '/compact' },
+    ];
+    writeFileSync(tp, entries.map((e) => JSON.stringify(e)).join('\n') + '\n', 'utf-8');
+
+    const parsed = core.parseTranscriptFull(tp);
+    // 1. Clean userMessages: excludes /compact and Sidecar synthetic handoff prompt
+    assert.deepEqual(
+      parsed.userMessages.map((m) => m.text),
+      ['Original user goal from hop 1', 'Implement feature X cleanly'],
+    );
+    // 2. Clean lastReply: stops before handoff meta-chatter
+    assert.equal(parsed.lastReply, 'Real answer before handoff started.');
+    // 3. True MRU for filesEdited + edited files excluded from filesRead
+    assert.deepEqual(parsed.filesEdited, ['/repo/c.js', '/repo/a.js']);
+    assert.deepEqual(parsed.filesRead, ['/repo/b.js']);
+
+    // 4. Smart hybrid skill carrying + Full archive path even when saveArchive: false
+    const block1 = core.formatRecordedBlock(parsed, '', bdir, core.DEFAULT_CONFIG, { saveArchive: true, includeSkillBodies: 'active' });
+    const block2 = core.formatRecordedBlock(parsed, '', bdir, core.DEFAULT_CONFIG, { saveArchive: false, includeSkillBodies: 'active' });
+    assert.ok(block1.includes('CUR_SKILL_ACTIVE_BODY'), 'active-hop skill body must be inlined');
+    assert.ok(block1.includes('does not ask you to start anything'), 'non-triggering guard must be present');
+    assert.ok(!block1.includes('OLD_SKILL_SECRET_BODY'), 'earlier-hop skill body must NOT be inlined');
+    assert.ok(block1.includes('old-skill'), 'earlier-hop skill path must still be listed');
+    assert.ok(block2.includes('Full archive:'), 'chained seed with saveArchive:false must still emit Full archive path');
+
+    // 5. Step-based isDraftFresh: stays fresh across /compact, invalidated by real user prompt or lastCompactedAt
+    const latestFile = join(bdir, 'handoff-latest.md');
+    writeFileSync(latestFile, 'x'.repeat(300), 'utf-8');
+    assert.equal(core.isDraftFresh(bdir, tp, 20 * 60_000, { draftStagedAtStep: 4 }), true, 'draft must remain fresh when only /compact follows');
+    assert.equal(
+      core.isDraftFresh(bdir, tp, 20 * 60_000, { draftStagedAtStep: 4, lastCompactedAt: Date.now() + 1000 }),
+      false,
+      'draft must be invalid after compaction consumes it',
+    );
+    writeFileSync(
+      tp,
+      entries.concat([{ type: 'USER_INPUT', source: 'USER_EXPLICIT', step_index: 6, content: 'Now do something else' }]).map((e) => JSON.stringify(e)).join('\n') + '\n',
+      'utf-8',
+    );
+    assert.equal(core.isDraftFresh(bdir, tp, 20 * 60_000, { draftStagedAtStep: 4 }), false, 'draft must be invalid once a new real user turn lands');
+  } finally {
+    rmSync(td, { recursive: true, force: true });
+  }
+});

@@ -287,43 +287,7 @@ export function createMonitorHandlers() {
       const snapshot = await enrichWithConversationInfo(
         core.buildStatusSnapshot({ conversationId: convId, maxSessions: 30 }),
       );
-      const sessions = snapshot.sessions || [];
-      const byId = new Map(sessions.map((s) => [s.conversationId, s]));
-      const parent = new Map(sessions.map((s) => [s.conversationId, s.conversationId]));
-      const find = (id) => {
-        let cur = id;
-        while (parent.get(cur) !== cur) {
-          parent.set(cur, parent.get(parent.get(cur)));
-          cur = parent.get(cur);
-        }
-        return cur;
-      };
-      const union = (a, b) => {
-        if (!a || !b || !parent.has(a) || !parent.has(b)) return;
-        const ra = find(a);
-        const rb = find(b);
-        if (ra !== rb) parent.set(rb, ra);
-      };
-      const byGroup = new Map();
-      for (const s of sessions) {
-        if (s.conversationGroupId) {
-          if (byGroup.has(s.conversationGroupId)) union(byGroup.get(s.conversationGroupId), s.conversationId);
-          else byGroup.set(s.conversationGroupId, s.conversationId);
-        }
-        if (s.rootConversationId && byId.has(s.rootConversationId)) union(s.rootConversationId, s.conversationId);
-        if (s.sourceConversationId && byId.has(s.sourceConversationId)) union(s.sourceConversationId, s.conversationId);
-      }
-      const anchor = convId || snapshot.active?.conversationId || sessions[0]?.conversationId || '';
-      const anchorRoot = anchor && parent.has(anchor) ? find(anchor) : '';
-      const hops = sessions
-        .filter((s) => !anchorRoot || find(s.conversationId) === anchorRoot)
-        .sort((a, b) => {
-          if (Boolean(a.archived) !== Boolean(b.archived)) return a.archived ? 1 : -1;
-          const ha = Number(a.handoffNum || 0);
-          const hb = Number(b.handoffNum || 0);
-          if (ha !== hb) return hb - ha;
-          return Number(b.updatedEpoch || 0) - Number(a.updatedEpoch || 0);
-        });
+      const hops = resolveChainHops(snapshot, convId);
       return core.searchChainTranscripts(hops, { query, includeSubagents, caseSensitive });
     },
 

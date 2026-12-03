@@ -74,6 +74,7 @@ export const DEFAULT_CONFIG = {
   maxUserMessagesChars: 12_000,
   maxSingleMessageChars: 2_000,
   maxSkillChars: 40_000,
+  maxActiveSkillChars: 16_000,
   maxPlanChars: 8_000,
   maxCommands: 12,
   minPaceSteps: 10,
@@ -684,20 +685,49 @@ export function parseTranscriptFull(transcriptPath, cfg = DEFAULT_CONFIG) {
   const filesReadKeys = new Set();
   const skillsLoaded = [];
   const skillsKeys = new Set();
+  const activeHopSkillKeys = new Set();
   const commands = [];
   const subagents = [];
   const wakeups = [];
   const backgroundTasks = [];
   const killedTaskIds = new Set();
 
+  const touchMru = (list, keySet, p) => {
+    const k = normPathKey(p);
+    if (keySet.has(k)) {
+      const idx = list.findIndex((x) => normPathKey(x) === k);
+      if (idx !== -1) list.splice(idx, 1);
+    } else {
+      keySet.add(k);
+    }
+    list.push(p);
+  };
+
+  const isPlumbingUserMsg = (txt) => {
+    const t = String(txt || '').trim();
+    if (!t) return true;
+    if (/^\/compact(?:\s|$)/i.test(t)) return true;
+    if (/^Please run the `handoff` skill\b/i.test(t)) return true;
+    return false;
+  };
+
   let pendingTools = [];
   let firstUserSeen = false;
+  let handoffStarted = false;
 
   for (const d of entries) {
     const etype = d.type;
     const source = d.source;
     const si = d.step_index;
     const resolved = fullMap.get(si) || d;
+
+    if (etype === 'SYSTEM_MESSAGE') {
+      const sc = String(resolved.content || '');
+      if (sc.includes('[CONTEXT NOTICE — FIRM THRESHOLD') || sc.includes('[CONTEXT HANDOFF —')) {
+        handoffStarted = true;
+      }
+      continue;
+    }
 
     if (etype === 'USER_INPUT' && source === 'USER_EXPLICIT') {
       const txt = extractUserText(String(resolved.content || ''));
@@ -714,7 +744,7 @@ export function parseTranscriptFull(transcriptPath, cfg = DEFAULT_CONFIG) {
             }
           }
           for (const prevM of lineage.userMessages || []) {
-            if (prevM && typeof prevM === 'object' && prevM.text) {
+            if (prevM && typeof prevM === 'object' && prevM.text && !isPlumbingUserMsg(prevM.text)) {
               result.userMessages.push(prevM);
             }
           }
@@ -747,6 +777,11 @@ export function parseTranscriptFull(transcriptPath, cfg = DEFAULT_CONFIG) {
           continue;
         }
       }
+      if (isPlumbingUserMsg(txt)) {
+        if (/^Please run the `handoff` skill\b/i.test(txt)) handoffStarted = true;
+        continue;
+      }
+      handoffStarted = false;
       result.userMessages.push({ step: si, text: txt });
     } else if (etype === 'PLANNER_RESPONSE') {
       const inp = Number(d.input_tokens || 0);
@@ -762,22 +797,32 @@ export function parseTranscriptFull(transcriptPath, cfg = DEFAULT_CONFIG) {
         result.latestOutput = outTok;
         if (tot > result.peakTokens) result.peakTokens = tot;
       }
+
+      const calls = resolved.tool_calls || [];
+      for (const tc of calls) {
+        const name = tc.name || '';
+        const args = tc.args || {};
+        if (name === 'read_file') {
+          const p = String(decodeArg(args.Path) || '').replace(/\\/g, '/').toLowerCase();
+          if (p.endsWith('/handoff/skill.md')) handoffStarted = true;
+        } else if (name === 'run_command') {
+          const cmd = String(decodeArg(args.CommandLine) || '');
+          if (cmd.includes('chain_handoff.mjs')) handoffStarted = true;
+        }
+      }
+
       const vis = String(d.content || '').trim();
-      if (vis) result.lastReply = vis;
+      if (vis && !handoffStarted) result.lastReply = vis;
 
       pendingTools = [];
-      for (const tc of resolved.tool_calls || []) {
+      for (const tc of calls) {
         const name = tc.name || '';
         const args = tc.args || {};
 
         if (name === 'edit_file' || name === 'write_file') {
           const p = decodeArg(args.Path);
           if (typeof p === 'string' && p) {
-            const k = normPathKey(p);
-            if (!filesEditedKeys.has(k)) {
-              filesEditedKeys.add(k);
-              filesEdited.push(p);
-            }
+            touchMru(filesEdited, filesEditedKeys, p);
             const meta = decodeArg(args.ArtifactMetadata);
             const isPlan =
               (meta && typeof meta === 'object' && Boolean(meta.RequestFeedback)) ||
@@ -797,16 +842,19 @@ export function parseTranscriptFull(transcriptPath, cfg = DEFAULT_CONFIG) {
             const norm = p.replace(/\\/g, '/');
             if (norm.toLowerCase().endsWith('/skill.md')) {
               const skName = basename(dirname(p));
-              if (skName.toLowerCase() !== 'handoff' && !skillsKeys.has(skName.toLowerCase())) {
-                skillsKeys.add(skName.toLowerCase());
+              const skKey = skName.toLowerCase();
+              if (skKey !== 'handoff') {
+                activeHopSkillKeys.add(skKey);
+                if (skillsKeys.has(skKey)) {
+                  const idx = skillsLoaded.findIndex(([n]) => n.toLowerCase() === skKey);
+                  if (idx !== -1) skillsLoaded.splice(idx, 1);
+                } else {
+                  skillsKeys.add(skKey);
+                }
                 skillsLoaded.push([skName, p]);
               }
             } else {
-              const k = normPathKey(p);
-              if (!filesReadKeys.has(k)) {
-                filesReadKeys.add(k);
-                filesRead.push(p);
-              }
+              touchMru(filesRead, filesReadKeys, p);
             }
           }
           pendingTools.push([name, -1]);
@@ -911,8 +959,9 @@ export function parseTranscriptFull(transcriptPath, cfg = DEFAULT_CONFIG) {
   }
 
   result.filesEdited = filesEdited;
-  result.filesRead = filesRead;
+  result.filesRead = filesRead.filter((p) => !filesEditedKeys.has(normPathKey(p)));
   result.skillsLoaded = skillsLoaded;
+  result.activeHopSkillKeys = [...activeHopSkillKeys];
   result.commands = commands.slice(-maxCommands);
   result.subagents = subagents.slice(-8);
   result.wakeups = wakeups.filter((w) => !(w.id && killedTaskIds.has(w.id))).slice(-8);
@@ -1027,7 +1076,7 @@ export function formatRecordedBlock(
   gitState,
   artifactDir,
   cfg = DEFAULT_CONFIG,
-  { saveArchive = true, includeSkillBodies = false, include = {} } = {},
+  { saveArchive = true, includeSkillBodies = 'active', include = {} } = {},
 ) {
   const incMessages = include.messages !== false;
   const incFiles = include.files !== false;
@@ -1036,11 +1085,11 @@ export function formatRecordedBlock(
   const incCommands = include.commands !== false;
 
   const msgs = incMessages ? parsed.userMessages || [] : [];
+  const mp = artifactDir ? join(artifactDir, 'handoff-messages.md') : '';
   let archivePath = '';
-  if (saveArchive && artifactDir && msgs.length) {
+  if (saveArchive && mp && msgs.length) {
     try {
       mkdirSync(artifactDir, { recursive: true });
-      const mp = join(artifactDir, 'handoff-messages.md');
       const lines = ['# Verbatim User Messages (Full Session Chain Archive)\n'];
       msgs.forEach((m, i) => {
         lines.push(`## Message ${i + 1} (step ${m.step})\n\n${m.text}\n`);
@@ -1050,6 +1099,8 @@ export function formatRecordedBlock(
     } catch {
       // ignore
     }
+  } else if (mp && msgs.length && existsSync(mp)) {
+    archivePath = mp;
   }
 
   const maxTotal = Number(cfg.maxUserMessagesChars || 12_000);
@@ -1084,12 +1135,26 @@ export function formatRecordedBlock(
   );
 
   if (incSkills && parsed.skillsLoaded?.length) {
-    if (includeSkillBodies) {
-      const maxSkillChars = Number(cfg.maxSkillChars || 40_000);
+    const mode = includeSkillBodies === true ? 'all' : includeSkillBodies === 'active' ? 'active' : 'paths';
+    if (mode === 'all' || mode === 'active') {
+      const activeSet = new Set((parsed.activeHopSkillKeys || []).map((k) => String(k).toLowerCase()));
+      const maxSkillChars = Number(
+        mode === 'active' ? cfg.maxActiveSkillChars || 16_000 : cfg.maxSkillChars || 40_000,
+      );
+      const inlineCandidates = [];
+      const pathOnly = [];
+      for (const [name, spath] of parsed.skillsLoaded) {
+        if (mode === 'all' || activeSet.has(name.toLowerCase())) {
+          inlineCandidates.push([name, spath]);
+        } else {
+          pathOnly.push(`- \`${name}\` (\`${spath}\`)`);
+        }
+      }
+      // Newest-first inline carrying within budget
       const carried = [];
       const overflow = [];
       let used = 0;
-      for (const [name, spath] of parsed.skillsLoaded) {
+      for (const [name, spath] of inlineCandidates.slice().reverse()) {
         let body = '';
         try {
           if (existsSync(spath)) body = readFileSync(spath, 'utf-8').trim();
@@ -1097,21 +1162,23 @@ export function formatRecordedBlock(
           body = '';
         }
         if (body && used + body.length <= maxSkillChars) {
-          carried.push(`#### \`${name}\` (\`${spath}\`)\n${body}`);
+          carried.unshift(`#### \`${name}\` (\`${spath}\`)\n${body}`);
           used += body.length;
         } else {
-          overflow.push(`- \`${name}\` (\`${spath}\`)`);
+          overflow.unshift(`- \`${name}\` (\`${spath}\`)`);
         }
       }
       const parts = [];
       if (carried.length) {
         parts.push(
-          'Loaded earlier in this session and still in force (follow wherever the work calls for them):\n\n' +
+          'Loaded in this hop and still in force (follow only where the active task calls for them; ' +
+            'being carried here does not ask you to start anything — the handoff says what to do next):\n\n' +
             carried.join('\n\n'),
         );
       }
-      if (overflow.length) {
-        parts.push('Additional loaded skills (re-read via `read_file` if needed):\n' + overflow.join('\n'));
+      const rest = [...pathOnly, ...overflow];
+      if (rest.length) {
+        parts.push('Earlier-hop / additional skills (re-read `SKILL.md` via `read_file` only if the active task returns to them):\n' + rest.join('\n'));
       }
       if (parts.length) sections.push(`### Skills Still in Use (recorded)\n${parts.join('\n\n')}`);
     } else {
@@ -1218,7 +1285,7 @@ export function formatRecordedBlock(
 
   if (parsed.lastReply) {
     let lr = parsed.lastReply;
-    if (lr.length > 1400) lr = `...[earlier lines truncated]\n${lr.slice(-1400)}`;
+    if (lr.length > 2500) lr = `...[earlier lines truncated]\n${lr.slice(-2500)}`;
     sections.push(`### What the User Last Read From You (recorded tail)\n${lr}`);
   }
 
@@ -1301,7 +1368,7 @@ export function buildCompactionRecovery({
 
   const parsed = parseTranscriptFull(transcriptPath, cfg);
   const gitState = collectGitState(cwd);
-  const recorded = formatRecordedBlock(parsed, gitState, artifactDir, cfg, { saveArchive: true, includeSkillBodies: false });
+  const recorded = formatRecordedBlock(parsed, gitState, artifactDir, cfg, { saveArchive: true, includeSkillBodies: 'active' });
   const preHandoff = isDraftFresh(artifactDir, transcriptPath, 20 * 60_000, state) ? readLatestHandoffArtifact(artifactDir) : '';
   state.lastCompactedAt = Date.now();
   const preBlock = preHandoff ? `\n\n---\n\n## Pre-Compaction Handoff (written before compaction)\n\n${preHandoff}` : '';
@@ -1565,11 +1632,33 @@ export function isDraftFresh(brainDir, transcriptPath, maxAgeMs = 20 * 60_000, s
     if (st?.lastCompactedAt && lStat.mtimeMs <= Number(st.lastCompactedAt)) {
       return false;
     }
-    // If the transcript kept advancing past the turn that staged the draft (> 25s), it is stale.
-    if (transcriptPath && existsSync(transcriptPath)) {
-      const tpStat = statSync(transcriptPath);
-      if (tpStat.mtimeMs > lStat.mtimeMs + 25_000) {
-        return false;
+    // Step-based freshness: if the user sent a real (non-/compact) prompt after the draft was staged,
+    // the conversation has moved on and this draft is stale — while pausing minutes before `/compact` stays fresh.
+    if (
+      transcriptPath &&
+      existsSync(transcriptPath) &&
+      typeof st?.draftStagedAtStep === 'number' &&
+      st.draftStagedAtStep >= 0
+    ) {
+      for (const line of readTailLines(transcriptPath, 65_536)) {
+        if (!line.trim()) continue;
+        let d;
+        try {
+          d = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (
+          d.type === 'USER_INPUT' &&
+          d.source === 'USER_EXPLICIT' &&
+          typeof d.step_index === 'number' &&
+          d.step_index > st.draftStagedAtStep
+        ) {
+          const txt = extractUserText(String(d.content || '')).trim();
+          if (txt && !/^\/compact(?:\s|$)/i.test(txt)) {
+            return false;
+          }
+        }
       }
     }
     return true;
@@ -1964,7 +2053,7 @@ export function buildFreshChainSeed(convId, { cwd = '', include = {} } = {}) {
   const gitState = effectiveCwd ? collectGitState(effectiveCwd) : '';
   const recorded = formatRecordedBlock(parsed, gitState, brainDir, cfg, {
     saveArchive: true,
-    includeSkillBodies: false,
+    includeSkillBodies: 'active',
     include,
   });
   const priorNum = Number(parsed.handoffNum || 0);
