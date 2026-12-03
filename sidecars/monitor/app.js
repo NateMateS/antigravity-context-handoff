@@ -197,6 +197,18 @@
     renderPresetCaption();
   }
 
+  let lastSavedCfgKey = '';
+
+  function currentSettingsKey() {
+    const softK = Math.round(Number($('cfg-soft')?.value || 0));
+    const firmK = Math.round(Number($('cfg-firm')?.value || 0));
+    const growthK = Math.round(Number($('cfg-growth')?.value || 0));
+    const autoCont = Boolean($('cfg-autocont')?.checked);
+    const stopEnf = Boolean($('cfg-stop')?.checked);
+    const archive = $('cfg-archive') ? Boolean($('cfg-archive').checked) : true;
+    return `${softK}|${firmK}|${growthK}|${autoCont}|${stopEnf}|${archive}`;
+  }
+
   function populateSettings(cfg) {
     if (!cfg) return;
     $('cfg-soft').value = String(Math.round(cfg.softTokens / 1000));
@@ -205,6 +217,7 @@
     $('cfg-autocont').checked = Boolean(cfg.autoContinueAfterCompaction);
     $('cfg-stop').checked = Boolean(cfg.enforceFirmOnStop);
     if ($('cfg-archive')) $('cfg-archive').checked = Boolean(cfg.archiveSourceOnHandoff);
+    lastSavedCfgKey = currentSettingsKey();
     syncThresholdPresetUI();
   }
 
@@ -1718,12 +1731,78 @@
       showToast('err', 'Clipboard access unavailable in this pane.');
     }
   });
+  let cfgSaveSeq = 0;
+  let cfgStatusTimer = null;
+
+  function setCfgSaveStatus(kind, text, detail = '') {
+    const el = $('cfg-save-status');
+    if (!el) return;
+    clearTimeout(cfgStatusTimer);
+    el.textContent = text;
+    el.title = detail;
+    el.classList.toggle('is-visible', Boolean(text));
+    el.classList.toggle('is-ok', kind === 'ok');
+    el.classList.toggle('is-err', kind === 'err');
+    if (kind === 'ok') {
+      cfgStatusTimer = setTimeout(() => {
+        el.classList.remove('is-visible');
+      }, 1800);
+    }
+  }
+
+  async function saveSettings({ force = false } = {}) {
+    const rawSoft = $('cfg-soft')?.value?.trim() ?? '';
+    const rawFirm = $('cfg-firm')?.value?.trim() ?? '';
+    const rawGrowth = $('cfg-growth')?.value?.trim() ?? '';
+    const softK = Number(rawSoft);
+    const firmK = Number(rawFirm);
+    const growthK = Number(rawGrowth);
+    if (!rawSoft || !rawFirm || !rawGrowth || !Number.isFinite(softK) || !Number.isFinite(firmK) || !Number.isFinite(growthK)) {
+      if (lastSnapshot?.config) populateSettings(lastSnapshot.config);
+      return;
+    }
+    const nextKey = currentSettingsKey();
+    if (!force && nextKey === lastSavedCfgKey) return;
+
+    const seq = ++cfgSaveSeq;
+    const autoCont = Boolean($('cfg-autocont')?.checked);
+    const stopEnf = Boolean($('cfg-stop')?.checked);
+    const archive = $('cfg-archive') ? Boolean($('cfg-archive').checked) : true;
+    setCfgSaveStatus('pending', 'Saving…');
+    try {
+      const res = await sc.fetch('/api/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          softTokens: Math.round(softK * 1000),
+          firmTokens: Math.round(firmK * 1000),
+          minGrowthAfterReset: Math.round(growthK * 1000),
+          autoContinueAfterCompaction: autoCont,
+          enforceFirmOnStop: stopEnf,
+          archiveSourceOnHandoff: archive,
+          conversationId: selectedConvId || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Save failed');
+      if (seq !== cfgSaveSeq) return;
+      lastEtag = data.etag || '';
+      renderAll(data);
+      populateSettings(data.config);
+      setCfgSaveStatus('ok', 'Saved');
+    } catch (err) {
+      if (seq !== cfgSaveSeq) return;
+      setCfgSaveStatus('err', 'Save failed', err?.message || String(err));
+    }
+  }
+
   document.querySelectorAll('#threshold-presets .preset-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if ($('cfg-soft')) $('cfg-soft').value = btn.dataset.soft || '300';
       if ($('cfg-firm')) $('cfg-firm').value = btn.dataset.firm || '450';
       if ($('cfg-growth') && btn.dataset.growth) $('cfg-growth').value = btn.dataset.growth;
       syncThresholdPresetUI();
+      void saveSettings();
     });
     btn.addEventListener('pointerenter', () => {
       hoveredPresetBtn = btn;
@@ -1754,36 +1833,20 @@
   });
   $('cfg-soft')?.addEventListener('input', syncThresholdPresetUI);
   $('cfg-firm')?.addEventListener('input', syncThresholdPresetUI);
-
-  $('btn-save-cfg').addEventListener('click', async () => {
-    const softK = Number($('cfg-soft').value);
-    const firmK = Number($('cfg-firm').value);
-    const growthK = Number($('cfg-growth').value);
-    const autoCont = $('cfg-autocont').checked;
-    const stopEnf = $('cfg-stop').checked;
-    try {
-      const res = await sc.fetch('/api/config', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          softTokens: Math.round(softK * 1000),
-          firmTokens: Math.round(firmK * 1000),
-          minGrowthAfterReset: Math.round(growthK * 1000),
-          autoContinueAfterCompaction: autoCont,
-          enforceFirmOnStop: stopEnf,
-          archiveSourceOnHandoff: $('cfg-archive') ? $('cfg-archive').checked : true,
-          conversationId: selectedConvId || undefined,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Save failed');
-      lastEtag = data.etag || '';
-      renderAll(data);
-      populateSettings(data.config);
-      showToast('ok', `Saved — soft ${Math.round(data.config.softTokens / 1000)}k, firm ${Math.round(data.config.firmTokens / 1000)}k.`);
-    } catch (err) {
-      showToast('err', `Save failed: ${err.message || err}`);
-    }
+  ['cfg-soft', 'cfg-firm', 'cfg-growth'].forEach((id) => {
+    const inp = $(id);
+    if (!inp) return;
+    inp.addEventListener('change', () => void saveSettings());
+    inp.addEventListener('blur', () => void saveSettings());
+    inp.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        inp.blur();
+      }
+    });
+  });
+  ['cfg-autocont', 'cfg-stop', 'cfg-archive'].forEach((id) => {
+    $(id)?.addEventListener('change', () => void saveSettings());
   });
 
   if (sc?.onWorkspaceChange) {
