@@ -63,15 +63,19 @@
     <!-- ARCHIVES TAB -->
     <section id="tab-archives" class="tab-body" role="tabpanel">
       <div id="archives-list"></div>
-      <div id="preview-wrap" class="preview-wrap hidden">
-        <div class="preview-head">
-          <span id="preview-title" class="mono"></span>
-          <div class="banner-actions">
-            <button type="button" class="link-btn" id="btn-copy-preview">Copy</button>
-            <button type="button" class="link-btn" id="btn-close-preview">Close</button>
+      <div id="preview-wrap" class="preview-wrap" aria-hidden="true">
+        <div class="preview-fold-inner">
+          <div class="preview-inner">
+            <div class="preview-head">
+              <span id="preview-title" class="mono"></span>
+              <div class="banner-actions">
+                <button type="button" class="link-btn" id="btn-copy-preview">Copy</button>
+                <button type="button" class="link-btn" id="btn-close-preview">Close</button>
+              </div>
+            </div>
+            <pre id="preview-box" class="preview-box"></pre>
           </div>
         </div>
-        <pre id="preview-box" class="preview-box"></pre>
       </div>
     </section>
 

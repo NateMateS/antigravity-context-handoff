@@ -872,6 +872,28 @@
 
   let lastArchivesSig = '';
 
+  let activePreviewKey = '';
+  let previewCopyTimer = null;
+
+  function syncArchivePreviewUI() {
+    document.querySelectorAll('[data-preview-row]').forEach((row) => {
+      const active = Boolean(activePreviewKey && row.getAttribute('data-preview-row') === activePreviewKey);
+      row.classList.toggle('is-selected', active);
+      const btn = row.querySelector('[data-preview]');
+      if (btn) btn.textContent = active ? 'Hide' : 'Preview';
+    });
+  }
+
+  function closePreview() {
+    activePreviewKey = '';
+    const wrap = $('preview-wrap');
+    if (wrap) {
+      wrap.classList.remove('is-open');
+      wrap.setAttribute('aria-hidden', 'true');
+    }
+    syncArchivePreviewUI();
+  }
+
   function renderArchives(snap) {
     const act = snap.active;
     const groups =
@@ -912,46 +934,66 @@
           }
           <div class="flat-list">
             ${g.files
-              .map(
-                (f) => `<div class="flat-row">
+              .map((f) => {
+                const cid = f.conversationId || g.conversationId;
+                const key = `${cid}::${f.name}`;
+                const isActive = key === activePreviewKey;
+                return `<div class="flat-row interactive arch-row ${isActive ? 'is-selected' : ''}" data-preview-row="${esc(key)}" data-preview="${esc(f.name)}" data-conv-id="${esc(cid)}">
                   <div class="flat-main">
                     <div class="flat-title">${esc(archiveTitle(f.name))}</div>
                     <div class="flat-sub num"><span class="mono">${esc(f.name)}</span><span>·</span><span>${fmtBytes(f.bytes)}</span><span>·</span><span>${fmtAgo(f.updatedAt)}</span></div>
                   </div>
                   <div class="flat-right">
-                    <button type="button" class="link-btn" data-preview="${esc(f.name)}" data-conv-id="${esc(f.conversationId || g.conversationId)}">Preview</button>
-                    <button type="button" class="link-btn" data-open-uri="${esc(f.uri)}">Open</button>
+                    <button type="button" class="link-btn" data-preview="${esc(f.name)}" data-conv-id="${esc(cid)}">${isActive ? 'Hide' : 'Preview'}</button>
+                    <button type="button" class="link-btn link-muted" data-open-uri="${esc(f.uri)}">Open</button>
                   </div>
-                </div>`,
-              )
+                </div>`;
+              })
               .join('')}
           </div>
         </div>`,
       )
       .join('');
 
-    document.querySelectorAll('[data-preview]').forEach((btn) => {
-      btn.addEventListener('click', async () => {
-        const fname = btn.getAttribute('data-preview');
-        const cid = btn.getAttribute('data-conv-id') || act.conversationId;
-        if (!fname || !cid) return;
-        try {
-          const url = `/api/artifact?conversationId=${encodeURIComponent(cid)}&fileName=${encodeURIComponent(fname)}`;
-          const res = await sc.fetch(url);
-          const data = await res.json();
-          if (!res.ok) throw new Error(data.error || 'Could not read file');
-          previewText = data.content || '';
-          $('preview-title').textContent = `${data.fileName} · ${Number(data.chars || 0).toLocaleString()} chars`;
-          $('preview-box').textContent = previewText;
-          $('preview-wrap').classList.remove('hidden');
-        } catch (err) {
-          showToast('err', `Preview failed: ${err.message || err}`);
+    async function toggleArchivePreview(cid, fname) {
+      if (!fname || !cid) return;
+      const key = `${cid}::${fname}`;
+      if (activePreviewKey === key && $('preview-wrap')?.classList.contains('is-open')) {
+        closePreview();
+        return;
+      }
+      try {
+        const url = `/api/artifact?conversationId=${encodeURIComponent(cid)}&fileName=${encodeURIComponent(fname)}`;
+        const res = await sc.fetch(url);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Could not read file');
+        previewText = data.content || '';
+        activePreviewKey = key;
+        $('preview-title').textContent = `${data.fileName} · ${Number(data.chars || 0).toLocaleString()} chars`;
+        $('preview-box').textContent = previewText;
+        const wrap = $('preview-wrap');
+        if (wrap) {
+          wrap.classList.add('is-open');
+          wrap.setAttribute('aria-hidden', 'false');
         }
+        syncArchivePreviewUI();
+      } catch (err) {
+        showToast('err', `Preview failed: ${err.message || err}`);
+      }
+    }
+
+    document.querySelectorAll('[data-preview-row]').forEach((row) => {
+      row.addEventListener('click', (e) => {
+        if (e.target.closest('[data-open-uri]')) return;
+        const fname = row.getAttribute('data-preview');
+        const cid = row.getAttribute('data-conv-id') || act.conversationId;
+        void toggleArchivePreview(cid, fname);
       });
     });
 
     document.querySelectorAll('[data-open-uri]').forEach((btn) => {
-      btn.addEventListener('click', () => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
         const uri = btn.getAttribute('data-open-uri');
         if (uri && sc?.ui?.toggleAuxPane) {
           sc.ui.toggleAuxPane({ tabType: 'fileView', uri });
@@ -1089,18 +1131,17 @@
             const subs = Array.isArray(s.subagents) ? s.subagents : [];
             const subsExpanded = subagentsOpen.has(s.conversationId);
             const subsPill = subs.length
-              ? `<button type="button" class="sub-toggle ${subsExpanded ? 'is-open' : ''}" data-toggle-subs="${esc(s.conversationId)}" aria-expanded="${subsExpanded ? 'true' : 'false'}">${subs.length} ${subs.length === 1 ? 'subagent' : 'subagents'}</button>`
+              ? `<button type="button" class="sub-toggle ${subsExpanded ? 'is-open' : ''}" data-toggle-subs="${esc(s.conversationId)}" aria-expanded="${subsExpanded ? 'true' : 'false'}"><span>${subs.length} ${subs.length === 1 ? 'subagent' : 'subagents'}</span><svg class="sub-chev" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 6.25 8 10l3.75-3.75"/></svg></button>`
               : '';
-            // Always render sub-list in DOM and toggle `.hidden` in-place — zero DOM teardown or spinner flicker!
             const subsHtml = subs.length
-              ? `<div class="sub-list ${subsExpanded ? '' : 'hidden'}" data-subs-for="${esc(s.conversationId)}">${subs
+              ? `<div class="sub-fold ${subsExpanded ? 'is-open' : ''}" data-subs-for="${esc(s.conversationId)}"><div class="sub-fold-inner"><div class="sub-list">${subs
                   .map(
                     (sa) => `<button type="button" class="sub-row" data-jump-conv="${esc(sa.conversationId)}" title="Open subagent conversation">
                       <span class="sub-role">${esc(sa.role)}</span>
                       <span class="sub-id num">${esc(sa.shortId)}</span>
                     </button>`,
                   )
-                  .join('')}</div>`
+                  .join('')}</div></div></div>`
               : '';
             return `<div class="chain-item ${isLast ? 'is-last' : ''}">
               <div class="chain-rail" aria-hidden="true">
@@ -1114,6 +1155,7 @@
                       ${s.runState === 'running' ? SPINNER : ''}
                       <span class="t">${esc(hopLabelOf(s))}</span>
                       ${isHost ? '<span class="tag-here">This tab</span>' : ''}
+                      ${isSel && !isHost ? '<span class="tag-inspect">Inspecting</span>' : ''}
                       ${s.archived ? '<span class="tag-arch">Archived</span>' : ''}
                     </div>
                     <div class="flat-sub num">
@@ -1168,7 +1210,7 @@
         if (!cid) return;
         selectedConvId = cid;
         lastEtag = '';
-        $('preview-wrap').classList.add('hidden');
+        closePreview();
         switchTab('monitor');
         void pollStatus(true);
       });
@@ -1184,8 +1226,8 @@
         else subagentsOpen.delete(cid);
         btn.classList.toggle('is-open', open);
         btn.setAttribute('aria-expanded', String(open));
-        const listEl = document.querySelector(`[data-subs-for="${CSS.escape(cid)}"]`);
-        if (listEl) listEl.classList.toggle('hidden', !open);
+        const foldEl = document.querySelector(`[data-subs-for="${CSS.escape(cid)}"]`);
+        if (foldEl) foldEl.classList.toggle('is-open', open);
       });
     });
 
@@ -1263,21 +1305,25 @@
                   <button type="button" class="link-btn link-muted" data-search-open="${esc(g.conversationId)}">Open</button>
                 </div>
               </div>
-              <div class="search-hits ${isCollapsed ? 'hidden' : ''}" data-sg-hits="${esc(g.conversationId)}">
-                ${g.matches
-                  .map((m, idx) => {
-                    const isExtra = idx >= DEFAULT_HITS_PER_GROUP;
-                    return `<button type="button" class="search-hit ${isExtra ? 'is-extra' : ''} ${isExtra && !isExpanded ? 'hidden' : ''}" data-search-open="${esc(g.conversationId)}">
-                      <span class="hit-role">${m.role === 'user' ? 'You' : 'AI'}</span>
-                      <span class="hit-snip">${esc(m.before)}<mark>${esc(m.match)}</mark>${esc(m.after)}</span>
-                    </button>`;
-                  })
-                  .join('')}
-                ${
-                  extraCount > 0
-                    ? `<button type="button" class="search-more" data-sg-more="${esc(g.conversationId)}" data-more-label="${esc(moreLabel)}">${isExpanded ? 'Show fewer' : esc(moreLabel)}</button>`
-                    : ''
-                }
+              <div class="sg-fold ${isCollapsed ? 'is-collapsed' : ''}" data-sg-fold="${esc(g.conversationId)}">
+                <div class="sg-fold-inner">
+                  <div class="search-hits" data-sg-hits="${esc(g.conversationId)}">
+                    ${g.matches
+                      .map((m, idx) => {
+                        const isExtra = idx >= DEFAULT_HITS_PER_GROUP;
+                        return `<button type="button" class="search-hit ${isExtra ? 'is-extra' : ''} ${isExtra && !isExpanded ? 'hidden' : ''}" data-search-open="${esc(g.conversationId)}">
+                          <span class="hit-role">${m.role === 'user' ? 'You' : 'AI'}</span>
+                          <span class="hit-snip">${esc(m.before)}<mark>${esc(m.match)}</mark>${esc(m.after)}</span>
+                        </button>`;
+                      })
+                      .join('')}
+                    ${
+                      extraCount > 0
+                        ? `<button type="button" class="search-more" data-sg-more="${esc(g.conversationId)}" data-more-label="${esc(moreLabel)}">${isExpanded ? 'Show fewer' : esc(moreLabel)}</button>`
+                        : ''
+                    }
+                  </div>
+                </div>
               </div>
             </div>`;
           })
@@ -1299,7 +1345,7 @@
         else searchCollapsedGroups.delete(cid);
         btn.setAttribute('aria-expanded', String(!collapsed));
         btn.querySelector('.sg-chev')?.classList.toggle('is-collapsed', collapsed);
-        box.querySelector(`[data-sg-hits="${CSS.escape(cid)}"]`)?.classList.toggle('hidden', collapsed);
+        box.querySelector(`[data-sg-fold="${CSS.escape(cid)}"]`)?.classList.toggle('is-collapsed', collapsed);
       });
     });
     box.querySelectorAll('[data-sg-more]').forEach((btn) => {
@@ -1726,14 +1772,21 @@
     lastEtag = '';
     void pollStatus(true);
   });
-  $('btn-close-preview').addEventListener('click', () => {
-    $('preview-wrap').classList.add('hidden');
-  });
+  $('btn-close-preview').addEventListener('click', closePreview);
   $('btn-copy-preview').addEventListener('click', async () => {
     if (!previewText) return;
+    const btn = $('btn-copy-preview');
     try {
       await navigator.clipboard.writeText(previewText);
-      showToast('ok', 'Copied archive text to clipboard.');
+      if (btn) {
+        clearTimeout(previewCopyTimer);
+        btn.textContent = 'Copied';
+        btn.classList.add('is-ok');
+        previewCopyTimer = setTimeout(() => {
+          btn.textContent = 'Copy';
+          btn.classList.remove('is-ok');
+        }, 1800);
+      }
     } catch {
       showToast('err', 'Clipboard access unavailable in this pane.');
     }
@@ -1924,6 +1977,8 @@
       } else {
         inp?.blur();
       }
+    } else if (e.key === 'Escape' && activeTab === 'archives' && $('preview-wrap')?.classList.contains('is-open')) {
+      closePreview();
     }
   });
 
