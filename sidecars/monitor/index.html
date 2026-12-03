@@ -119,10 +119,10 @@
             <div class="set-label">Soft threshold</div>
             <div class="set-desc">Advise wrapping up at the next natural stopping point. Capped at 60% on smaller windows.</div>
           </div>
-          <div class="set-ctrl">
-            <input id="cfg-soft" class="num-input" type="number" min="40" max="900" step="10">
-            <span class="unit">k</span>
-          </div>
+          <label class="set-ctrl">
+            <input id="cfg-soft" class="num-input" type="number" min="40" max="900" step="10" aria-label="Soft threshold in thousands of tokens">
+            <span class="unit" aria-hidden="true">k</span>
+          </label>
         </div>
 
         <div class="set-row">
@@ -130,10 +130,10 @@
             <div class="set-label">Firm threshold</div>
             <div class="set-desc">Stop starting new work and flush durable state or hand off. Capped at 80% on smaller windows.</div>
           </div>
-          <div class="set-ctrl">
-            <input id="cfg-firm" class="num-input" type="number" min="70" max="960" step="10">
-            <span class="unit">k</span>
-          </div>
+          <label class="set-ctrl">
+            <input id="cfg-firm" class="num-input" type="number" min="70" max="960" step="10" aria-label="Firm threshold in thousands of tokens">
+            <span class="unit" aria-hidden="true">k</span>
+          </label>
         </div>
 
         <div class="set-row">
@@ -141,10 +141,10 @@
             <div class="set-label">Minimum growth after reset</div>
             <div class="set-desc">Tokens a fresh or compacted context must grow before another threshold alert can fire.</div>
           </div>
-          <div class="set-ctrl">
-            <input id="cfg-growth" class="num-input" type="number" min="10" max="200" step="5">
-            <span class="unit">k</span>
-          </div>
+          <label class="set-ctrl">
+            <input id="cfg-growth" class="num-input" type="number" min="10" max="200" step="5" aria-label="Minimum growth after reset in thousands of tokens">
+            <span class="unit" aria-hidden="true">k</span>
+          </label>
         </div>
       </div>
 
