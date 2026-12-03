@@ -10,22 +10,25 @@
 <body data-stage="healthy">
   <div class="ambient" aria-hidden="true"></div>
 
-  <header class="header">
-    <div class="header-row">
-      <div class="hdr-left">
-        <span class="hdr-mark" aria-hidden="true">
-          <svg viewBox="0 0 16 16"><path d="M3.2 10.8a5.4 5.4 0 1 1 9.6 0"/><path d="M8 8.2 11 5.4"/><circle cx="8" cy="8.2" r="1.2" fill="currentColor" stroke="none"/></svg>
-        </span>
-        <h1 id="hdr-title" class="hdr-title">Context Handoff</h1>
-      </div>
-      <span id="run-state" class="run hidden" role="status" aria-live="polite"></span>
-    </div>
-    <nav class="tabs" role="tablist" aria-label="Context Handoff views">
-      <button type="button" role="tab" class="tab active" data-tab="monitor" aria-selected="true">Monitor</button>
-      <button type="button" role="tab" class="tab" data-tab="archives" aria-selected="false">Archives<span id="cnt-archives" class="tab-count"></span></button>
-      <button type="button" role="tab" class="tab" data-tab="sessions" aria-selected="false">Sessions<span id="cnt-sessions" class="tab-count"></span></button>
-      <button type="button" role="tab" class="tab" data-tab="settings" aria-selected="false">Settings</button>
+  <header class="topbar">
+    <nav class="seg-nav" role="tablist" aria-label="Context Handoff views">
+      <button type="button" role="tab" class="tab seg-tab active" data-tab="monitor" aria-selected="true">Monitor</button>
+      <button type="button" role="tab" class="tab seg-tab" data-tab="archives" aria-selected="false">Archives<span id="cnt-archives" class="tab-count"></span></button>
+      <button type="button" role="tab" class="tab seg-tab" data-tab="sessions" aria-selected="false">Sessions<span id="cnt-sessions" class="tab-count"></span></button>
     </nav>
+    <div class="topbar-right">
+      <span id="run-state" class="run hidden" role="status" aria-live="polite"></span>
+      <button type="button" role="tab" class="tab icon-tab" data-tab="settings" aria-selected="false" aria-label="Settings" title="Settings">
+        <svg viewBox="0 0 16 16" aria-hidden="true">
+          <path d="M2.5 4.5h3.5M9.5 4.5h4"/>
+          <circle cx="7.75" cy="4.5" r="1.5"/>
+          <path d="M2.5 8h7M13 8h.5"/>
+          <circle cx="11.25" cy="8" r="1.5"/>
+          <path d="M2.5 11.5h2M8 11.5h5.5"/>
+          <circle cx="6.25" cy="11.5" r="1.5"/>
+        </svg>
+      </button>
+    </div>
   </header>
 
   <main class="main">

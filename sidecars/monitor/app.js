@@ -177,17 +177,19 @@
     return d;
   }
 
+  const CHART_H = 92;
+
   function buildTrajectorySvg(act) {
     const pts = act.trajectory?.points || [];
     const ckpts = act.trajectory?.checkpoints || [];
     if (pts.length < 2) return '';
 
-    const containerW = $('monitor-root')?.clientWidth || 440;
-    const W = Math.max(240, Math.round(containerW - 38));
-    const H = 118;
-    const padT = 16;
-    const padB = 10;
-    const padR = 4;
+    const containerW = $('monitor-root')?.clientWidth || 540;
+    const W = Math.max(240, Math.round(containerW - 34));
+    const H = CHART_H;
+    const padT = 14;
+    const padB = 8;
+    const padR = 6;
     const plotW = W - padR;
     const plotH = H - padT - padB;
 
@@ -234,7 +236,7 @@
         </div>
         <div class="chart-stage">
           <div id="chart-tip" class="chart-tip num"></div>
-          <svg id="trajectory-svg" class="chart-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" data-w="${W}" role="img" aria-label="Context token trajectory">
+          <svg id="trajectory-svg" class="chart-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" width="100%" height="${H}" data-w="${W}" role="img" aria-label="Context token trajectory">
             <defs>
               <linearGradient id="chAreaGrad" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.22"/>
@@ -273,11 +275,11 @@
     const pts = act.trajectory?.points || [];
     if (!svg || !readout || pts.length < 2) return;
 
-    const W = Number(svg.getAttribute('data-w')) || 440;
-    const H = 118;
-    const padT = 16;
-    const padB = 10;
-    const plotW = W - 4;
+    const W = Number(svg.getAttribute('data-w')) || 540;
+    const H = CHART_H;
+    const padT = 14;
+    const padB = 8;
+    const plotW = W - 6;
     const plotH = H - padT - padB;
     const maxData = Math.max(...pts.map((p) => p.total), act.firmTokens * 1.08);
     const yMax = Math.min(act.window, Math.max(maxData * 1.1, act.softTokens * 1.18));
@@ -304,8 +306,11 @@
       if (tip) {
         if (hovering) {
           tip.textContent = `#${c.step} · ${fmtTokens(c.total)}${dStr}`;
-          const pctX = Math.max(14, Math.min(86, (c.x / W) * 100));
-          tip.style.left = `${pctX}%`;
+          const stageW = svg.getBoundingClientRect().width || W;
+          const tipW = tip.offsetWidth || 120;
+          const px = (c.x / W) * stageW;
+          const clampedPx = Math.max(tipW / 2 + 4, Math.min(stageW - tipW / 2 - 4, px));
+          tip.style.left = `${clampedPx.toFixed(1)}px`;
           tip.classList.add('show');
         } else {
           tip.classList.remove('show');
@@ -314,9 +319,18 @@
     };
 
     svg.addEventListener('pointermove', (e) => {
-      const rect = svg.getBoundingClientRect();
-      if (!rect.width) return;
-      const rx = ((e.clientX - rect.left) / rect.width) * W;
+      const ctm = svg.getScreenCTM();
+      let rx;
+      if (ctm && typeof svg.createSVGPoint === 'function') {
+        const pt = svg.createSVGPoint();
+        pt.x = e.clientX;
+        pt.y = e.clientY;
+        rx = pt.matrixTransform(ctm.inverse()).x;
+      } else {
+        const rect = svg.getBoundingClientRect();
+        if (!rect.width) return;
+        rx = ((e.clientX - rect.left) / rect.width) * W;
+      }
       let best = coords[0];
       let bestDist = Infinity;
       for (const c of coords) {
@@ -337,36 +351,49 @@
   // Strictly symmetric 16x16 optical-grid icons centered at (8.0, 8.0)
   const ICONS = {
     handoff:
-      '<svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true">' +
-      '<path d="M6.5 3.5H4a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h2.5"/>' +
-      '<path d="M10 5 13 8l-3 3"/>' +
-      '<path d="M6.5 8H13"/>' +
+      '<svg class="act-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<rect x="3" y="2.5" width="10" height="11" rx="1.75"/>' +
+      '<path d="M5.5 6h5"/>' +
+      '<path d="M5.5 8.5h5"/>' +
+      '<path d="M5.5 11h3"/>' +
       '</svg>',
     newChat:
-      '<svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<svg class="act-ico" viewBox="0 0 16 16" aria-hidden="true">' +
       '<path d="M4.5 11.5 11.5 4.5"/>' +
       '<path d="M6 4.5h5.5V10"/>' +
       '</svg>',
     compact:
-      '<svg class="btn-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<svg class="act-ico" viewBox="0 0 16 16" aria-hidden="true">' +
       '<path d="M3 8h10"/>' +
       '<path d="M8 2.5v3.5m0 0-2-2m2 2 2-2"/>' +
       '<path d="M8 13.5V10m0 0-2 2m2-2 2 2"/>' +
       '</svg>',
+    chevron:
+      '<svg class="act-chev" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<path d="M6.25 4.25 10 8l-3.75 3.75"/>' +
+      '</svg>',
+    shield:
+      '<svg class="pres-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<path d="M8 2.25 12.75 4v3.75c0 2.95-2.02 5.3-4.75 6-2.73-.7-4.75-3.05-4.75-6V4L8 2.25Z"/>' +
+      '<path d="m6 8.1 1.4 1.4 2.7-2.8"/>' +
+      '</svg>',
+    check:
+      '<svg class="act-ico" viewBox="0 0 16 16" aria-hidden="true">' +
+      '<path d="M3.5 8.4 6.6 11.5 12.5 4.8"/>' +
+      '</svg>',
   };
+
+  let showAllEvents = false;
 
   function renderMonitor(snap) {
     const act = snap.active;
     if (!act) {
       document.body.dataset.stage = 'healthy';
-      $('hdr-title').textContent = 'Context Handoff';
       $('monitor-root').innerHTML = '<div class="empty">Waiting for the first model step in this conversation.</div>';
       return;
     }
 
     document.body.dataset.stage = act.stage || 'healthy';
-    $('hdr-title').textContent = act.title || 'Context Handoff';
-    $('hdr-title').title = act.title || '';
     renderRunState(act.runState, failedPolls >= 2);
 
     const win = Math.max(1, act.window);
@@ -385,159 +412,212 @@
       act.stage === 'firm'
         ? `Past firm by ${fmtTokens(act.latestTokens - act.firmTokens)}`
         : act.stage === 'soft'
-        ? `${fmtTokens(act.roomToFirm)} before firm${act.stepsToFirm ? ` (~${act.stepsToFirm} steps)` : ''}`
-        : `${fmtTokens(act.roomToSoft)} before soft${act.stepsToSoft ? ` (~${act.stepsToSoft} steps)` : ''}`;
+        ? `${fmtTokens(act.roomToFirm)} to firm${act.stepsToFirm ? ` · ~${act.stepsToFirm} steps` : ''}`
+        : `${fmtTokens(act.roomToSoft)} to soft${act.stepsToSoft ? ` · ~${act.stepsToSoft} steps` : ''}`;
 
     const hasDraft = Boolean(act.hasLatestHandoff);
-    const advice =
-      act.isSubagent
-        ? 'Subagent session — handoff controls are disabled here.'
-        : hasDraft
-        ? 'A validated handoff draft is staged and ready — open a fresh chat on this model or apply via /compact.'
-        : act.stage === 'firm'
-        ? 'Past firm threshold. Stage a handoff now, then continue in a fresh chat or compact.'
-        : act.stage === 'soft'
-        ? 'Approaching firm threshold. Finish the current unit of work, then stage a handoff before starting fresh reading.'
-        : 'Healthy headroom. Stage a handoff anytime for a clean checkpoint before a major phase.';
-
-    const pres = act.trajectory?.preserved;
-    const presItems = [];
-    if (pres?.messages) presItems.push(`<span class="pres-item"><strong>${pres.messages}</strong> messages</span>`);
-    if (pres?.files) presItems.push(`<span class="pres-item"><strong>${pres.files}</strong> files</span>`);
-    if (pres?.skills) presItems.push(`<span class="pres-item"><strong>${pres.skills}</strong> skills</span>`);
-    if (hasDraft) presItems.push('<span class="pres-item"><span class="pres-dot"></span><strong>Draft ready</strong></span>');
-
-    const evs = (snap.recentEvents || [])
-      .filter((e) => !e.conversationId || e.conversationId === act.conversationId)
-      .slice(0, 8);
-    const fallbackEvs = evs.length ? evs : (snap.recentEvents || []).slice(0, 6);
+    const urgent = act.stage === 'soft' || act.stage === 'firm';
     const disabled = act.isSubagent || busyAction;
 
-    // Context-aware primary CTA: promotes "Continue in fresh chat" once a draft is staged
-    const actionsMarkup = hasDraft
-      ? `
-        <button type="button" class="btn-primary" id="btn-chain" ${disabled ? 'disabled' : ''}>
-          ${ICONS.newChat}<span class="btn-lbl">Continue in fresh chat</span>
-        </button>
-        <button type="button" class="btn-secondary" id="btn-compact" ${disabled ? 'disabled' : ''}>
-          ${ICONS.compact}<span class="btn-lbl">Apply via /compact</span>
-        </button>
-        <button type="button" class="btn-secondary" id="btn-prepare" ${disabled ? 'disabled' : ''}>
-          ${ICONS.handoff}<span class="btn-lbl">Refresh draft</span>
-        </button>
-      `
-      : `
-        <button type="button" class="${act.stage === 'soft' || act.stage === 'firm' ? 'btn-primary' : 'btn-secondary'}" id="btn-prepare" ${disabled ? 'disabled' : ''}>
-          ${ICONS.handoff}<span class="btn-lbl">Stage handoff</span>
-        </button>
-        <button type="button" class="btn-secondary" id="btn-chain" ${disabled ? 'disabled' : ''}>
-          ${ICONS.newChat}<span class="btn-lbl">Transfer to new chat</span>
-        </button>
-        <button type="button" class="btn-secondary" id="btn-compact" ${disabled ? 'disabled' : ''}>
-          ${ICONS.compact}<span class="btn-lbl">Compact</span>
-        </button>
-      `;
+    const pres = act.trajectory?.preserved;
+    const presParts = [];
+    if (pres?.messages) presParts.push(`<strong>${pres.messages}</strong> msgs`);
+    if (pres?.files) presParts.push(`<strong>${pres.files}</strong> files`);
+    if (pres?.skills) presParts.push(`<strong>${pres.skills}</strong> skills`);
+
+    const allEvs = (snap.recentEvents || []).filter(
+      (e) => !e.conversationId || e.conversationId === act.conversationId,
+    );
+    const listEvs = allEvs.length ? allEvs : (snap.recentEvents || []);
+    const visibleEvs = showAllEvents ? listEvs.slice(0, 12) : listEvs.slice(0, 3);
+
+    // Step 1: Optional handoff checkpoint (promoted when soft/firm; confirmed when staged)
+    const step1Badge = hasDraft
+      ? '<span class="wf-tag is-ok">Draft ready</span>'
+      : urgent
+      ? '<span class="wf-tag is-accent">Recommended</span>'
+      : '<span class="wf-tag">Optional</span>';
+
+    const step1Title = hasDraft ? 'Refresh staged handoff' : 'Stage handoff';
+    const step1Desc = hasDraft
+      ? '8-section summary ready for Compact or a new chat.'
+      : 'Save an 8-section summary before compacting or switching.';
+
+    // Step 2: Choose continuation path (Compact here vs Transfer to new chat)
+    const compactDesc = 'Shrink context via /compact and auto-resume.';
+    const transferDesc = hasDraft
+      ? 'Open a fresh chat with your staged summary and full record.'
+      : 'Open a fresh chat with your full preserved record.';
 
     $('monitor-root').innerHTML = `
-      <div class="instrument">
-        <div class="hero-top">
-          <div class="hero-figure">
-            <span class="hero-num num">${fmtTokens(act.latestTokens)}</span>
-            <span class="hero-denom num">/ ${fmtTokens(act.window)}</span>
-            <span class="hero-pct num">${act.windowPct}%</span>
+      <!-- ZONE 1: UNIFIED TELEMETRY INSTRUMENT -->
+      <section class="instrument" aria-label="Context telemetry">
+        <div class="inst-body">
+          <div class="inst-head">
+            <span class="inst-title" title="${esc(act.title || 'Context Handoff')}">${esc(act.title || 'Context Handoff')}</span>
+            <span class="status-chip">
+              <span class="status-dot"></span>
+              <span>${esc(stageLabel(act.stage, act.compactions))}</span>
+            </span>
           </div>
-          <span class="status-chip">
-            <span class="status-dot"></span>
-            <span>${esc(stageLabel(act.stage, act.compactions))}</span>
-          </span>
-        </div>
 
-        <div class="hero-meta">
-          <span class="hero-model">${esc(act.model)}</span>
-          <span class="num">${esc(roomLine)} · ${fmtAgo(act.updatedAt)}</span>
-        </div>
-
-        <div class="gauge">
-          <div class="gauge-track">
-            <div class="gauge-zone-soft" style="left:${softPct}%;width:${Math.max(0, firmPct - softPct)}%"></div>
-            <div class="gauge-zone-firm" style="left:${firmPct}%;right:0"></div>
-            <div class="gauge-fill-cached" style="width:${cachedPct.toFixed(2)}%"></div>
-            ${newPct >= 0.15 ? `<div class="gauge-fill-new" style="left:${cachedPct.toFixed(2)}%;width:${newPct.toFixed(2)}%"></div>` : ''}
-            ${totalPct > 0.5 ? `<div class="gauge-cap" style="left:${totalPct.toFixed(2)}%"></div>` : ''}
-          </div>
-          <div class="gauge-ruler">
-            ${minorTicks}
-            <span class="ruler-end left">0</span>
-            <div class="ruler-pin soft" style="left:${softPct}%">
-              <span class="ruler-pin-line"></span>
-              <span class="ruler-pin-lbl">${firmPct - softPct < 18 ? fmtTokens(act.softTokens) : `${fmtTokens(act.softTokens)} soft`}</span>
+          <div class="hero-grid">
+            <div class="hero-figure">
+              <span class="hero-num num">${fmtTokens(act.latestTokens)}</span>
+              <span class="hero-denom num">/ ${fmtTokens(act.window)}</span>
+              <span class="hero-pct num">${act.windowPct}%</span>
             </div>
-            <div class="ruler-pin firm" style="left:${firmPct}%">
-              <span class="ruler-pin-line"></span>
-              <span class="ruler-pin-lbl">${firmPct - softPct < 18 ? fmtTokens(act.firmTokens) : `${fmtTokens(act.firmTokens)} firm`}</span>
+            <div class="hero-right">
+              <span class="hero-model">${esc(act.model)}</span>
+              <span class="hero-runway num">${esc(roomLine)}</span>
             </div>
-            <span class="ruler-end right">${fmtTokens(act.window)}</span>
+          </div>
+
+          <div class="gauge">
+            <div class="gauge-track">
+              <div class="gauge-zone-soft" style="left:${softPct}%;width:${Math.max(0, firmPct - softPct)}%"></div>
+              <div class="gauge-zone-firm" style="left:${firmPct}%;right:0"></div>
+              <div class="gauge-fill-cached" style="width:${cachedPct.toFixed(2)}%"></div>
+              ${newPct >= 0.15 ? `<div class="gauge-fill-new" style="left:${cachedPct.toFixed(2)}%;width:${newPct.toFixed(2)}%"></div>` : ''}
+              ${totalPct > 0.5 ? `<div class="gauge-cap" style="left:${totalPct.toFixed(2)}%"></div>` : ''}
+            </div>
+            <div class="gauge-ruler">
+              ${minorTicks}
+              <span class="ruler-end left">0</span>
+              <div class="ruler-pin soft" style="left:${softPct}%">
+                <span class="ruler-pin-line"></span>
+                <span class="ruler-pin-lbl">${firmPct - softPct < 18 ? fmtTokens(act.softTokens) : `${fmtTokens(act.softTokens)} soft`}</span>
+              </div>
+              <div class="ruler-pin firm" style="left:${firmPct}%">
+                <span class="ruler-pin-line"></span>
+                <span class="ruler-pin-lbl">${firmPct - softPct < 18 ? fmtTokens(act.firmTokens) : `${fmtTokens(act.firmTokens)} firm`}</span>
+              </div>
+              <span class="ruler-end right">${fmtTokens(act.window)}</span>
+            </div>
+          </div>
+
+          ${buildTrajectorySvg(act)}
+        </div>
+
+        <div class="inst-footer">
+          <div class="stat-cell">
+            <div class="stat-k">Cache hit</div>
+            <div class="stat-v num">${act.cacheHitPct}%</div>
+            <div class="stat-s num">${fmtTokens(act.latestCached)} cached</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-k">Pace</div>
+            <div class="stat-v num">${act.pacePerStep > 0 ? fmtTokens(act.pacePerStep) : '—'}</div>
+            <div class="stat-s">${act.pacePerStep > 0 ? 'tok / step' : 'calibrating'}</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-k">Peak</div>
+            <div class="stat-v num">${fmtTokens(act.peakTokens)}</div>
+            <div class="stat-s num">start ${fmtTokens(act.startTokens)}</div>
+          </div>
+          <div class="stat-cell">
+            <div class="stat-k">Compactions</div>
+            <div class="stat-v num">${act.compactions}</div>
+            <div class="stat-s">${hasDraft ? 'draft staged' : 'auto-resume on'}</div>
           </div>
         </div>
+      </section>
 
-        ${buildTrajectorySvg(act)}
-      </div>
-
-      <div class="metrics">
-        <div class="metric">
-          <div class="m-label">Cache hit</div>
-          <div class="m-val num">${act.cacheHitPct}%</div>
-          <div class="m-sub num">${fmtTokens(act.latestCached)} cached</div>
+      <!-- ZONE 2: STRUCTURED HANDOFF & RECOVERY WORKFLOW -->
+      <section class="workflow" aria-label="Handoff and recovery workflow">
+        <div class="zone-head">
+          <h2 class="zone-title">Handoff &amp; Recovery</h2>
+          ${
+            presParts.length
+              ? `<span class="pres-pill num" title="Automatically preserved on Compact or Transfer">${ICONS.shield}<span>${presParts.join(' · ')}</span></span>`
+              : ''
+          }
         </div>
-        <div class="metric">
-          <div class="m-label">Pace</div>
-          <div class="m-val num">${act.pacePerStep > 0 ? `${fmtTokens(act.pacePerStep)}` : '—'}</div>
-          <div class="m-sub">${act.pacePerStep > 0 ? 'per step (med)' : 'calibrating'}</div>
-        </div>
-        <div class="metric">
-          <div class="m-label">Peak</div>
-          <div class="m-val num">${fmtTokens(act.peakTokens)}</div>
-          <div class="m-sub num">start ${fmtTokens(act.startTokens)}</div>
-        </div>
-        <div class="metric">
-          <div class="m-label">Compactions</div>
-          <div class="m-val num">${act.compactions}</div>
-          <div class="m-sub">${hasDraft ? 'draft staged' : 'auto-recover on'}</div>
-        </div>
-      </div>
 
-      ${
-        presItems.length
-          ? `<div class="preserved-strip">
-              <span>Preserved automatically</span>
-              <div class="preserved-items num">${presItems.join('')}</div>
-            </div>`
-          : ''
-      }
-
-      <div class="actions-sec">
-        <p class="advice">${esc(advice)}</p>
-        <div class="act-grid">${actionsMarkup}</div>
-      </div>
-
-      <div class="timeline-sec">
-        <div class="sec-kicker">Activity</div>
         ${
-          fallbackEvs.length
-            ? `<div class="timeline">${fallbackEvs
+          act.isSubagent
+            ? '<div class="subagent-note">Subagent session — handoff controls are disabled here.</div>'
+            : `
+          <div class="wf-stack">
+            <button type="button" class="wf-card wf-step1 ${urgent && !hasDraft ? 'is-recommended' : ''} ${hasDraft ? 'is-staged' : ''}" id="btn-prepare" ${disabled ? 'disabled' : ''}>
+              <div class="wf-icon ${hasDraft ? 'is-ok' : ''}">${hasDraft ? ICONS.check : ICONS.handoff}</div>
+              <div class="wf-copy">
+                <div class="wf-row">
+                  <span class="wf-step-num">1</span>
+                  <span class="wf-name">${step1Title}</span>
+                  ${step1Badge}
+                </div>
+                <p class="wf-desc">${step1Desc}</p>
+              </div>
+              <span class="wf-end">${ICONS.chevron}</span>
+            </button>
+
+            <div class="wf-split">
+              <button type="button" class="wf-card wf-choice" id="btn-compact" ${disabled ? 'disabled' : ''}>
+                <div class="wf-choice-top">
+                  <div class="wf-icon">${ICONS.compact}</div>
+                  <span class="wf-tag">Same thread</span>
+                </div>
+                <div class="wf-row">
+                  <span class="wf-step-num">2</span>
+                  <span class="wf-name">Compact here</span>
+                </div>
+                <p class="wf-desc">${compactDesc}</p>
+              </button>
+
+              <button type="button" class="wf-card wf-choice ${hasDraft ? 'is-recommended' : ''}" id="btn-chain" ${disabled ? 'disabled' : ''}>
+                <div class="wf-choice-top">
+                  <div class="wf-icon">${ICONS.newChat}</div>
+                  <span class="wf-tag ${hasDraft ? 'is-accent' : ''}">Fresh thread</span>
+                </div>
+                <div class="wf-row">
+                  <span class="wf-step-num">2</span>
+                  <span class="wf-name">Transfer to new chat</span>
+                </div>
+                <p class="wf-desc">${transferDesc}</p>
+              </button>
+            </div>
+          </div>
+        `
+        }
+      </section>
+
+      <!-- ZONE 3: RECENT LIFECYCLE ACTIVITY -->
+      <section class="activity" aria-label="Recent activity">
+        <div class="zone-head">
+          <h2 class="zone-title">Recent activity</h2>
+          ${
+            listEvs.length > 3
+              ? `<button type="button" class="link-btn" id="btn-toggle-events">${showAllEvents ? 'Show less' : `Show all (${Math.min(12, listEvs.length)})`}</button>`
+              : listEvs.length
+              ? `<span class="zone-meta num">${listEvs.length} ${listEvs.length === 1 ? 'event' : 'events'}</span>`
+              : ''
+          }
+        </div>
+        ${
+          visibleEvs.length
+            ? `<div class="tl-card">${visibleEvs
                 .map((e) => {
                   const d = describeEvent(e);
-                  return `<div class="tl-item">
-                    <span class="tl-dot ${esc(d.kind)}"></span>
-                    <div class="tl-text"><strong>${esc(d.label)}</strong>${d.detail ? ` · <span class="num">${esc(d.detail)}</span>` : ''}</div>
+                  return `<div class="tl-row">
+                    <span class="tl-rail"><span class="tl-dot ${esc(d.kind)}"></span></span>
+                    <div class="tl-body">
+                      <span class="tl-lbl">${esc(d.label)}</span>
+                      ${d.detail ? `<span class="tl-detail num">${esc(d.detail)}</span>` : ''}
+                    </div>
                     <span class="tl-time num">${fmtAgo(e.ts)}</span>
                   </div>`;
                 })
                 .join('')}</div>`
             : '<div class="empty">No threshold or compaction events recorded yet.</div>'
         }
-      </div>
+      </section>
     `;
+
+    $('btn-toggle-events')?.addEventListener('click', () => {
+      showAllEvents = !showAllEvents;
+      renderMonitor(lastSnapshot);
+    });
 
     bindTrajectoryHover(act);
     bindActionButtons(act);
@@ -893,11 +973,14 @@
     ro.observe($('monitor-root'));
   }
 
-  const initialTab = new URLSearchParams(location.search).get('tab');
+  const params = new URLSearchParams(location.search);
+  const initialTab = params.get('tab');
   if (initialTab && document.getElementById(`tab-${initialTab}`)) switchTab(initialTab);
 
   void pollStatus(true);
-  window.setInterval(() => {
-    if (!document.hidden) void pollStatus(false);
-  }, 2500);
+  if (params.get('static') !== '1') {
+    window.setInterval(() => {
+      if (!document.hidden) void pollStatus(false);
+    }, 2500);
+  }
 })();
