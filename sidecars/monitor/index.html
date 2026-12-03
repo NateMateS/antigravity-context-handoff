@@ -69,8 +69,19 @@
       </div>
     </section>
 
-    <!-- SESSIONS TAB -->
+    <!-- CHAIN TAB -->
     <section id="tab-sessions" class="tab-body" role="tabpanel">
+      <div class="search-bar" role="search">
+        <svg class="search-ico" viewBox="0 0 16 16" aria-hidden="true">
+          <circle cx="7" cy="7" r="4.5"/>
+          <path d="m10.4 10.4 3.1 3.1"/>
+        </svg>
+        <input id="chain-search-input" class="search-input" type="text" placeholder="Search this chain… (Ctrl+F)" autocomplete="off" spellcheck="false" aria-label="Search across this handoff chain">
+        <button type="button" id="btn-search-clear" class="search-clear hidden" aria-label="Clear search" title="Clear (Esc)">×</button>
+        <button type="button" id="btn-search-case" class="search-opt" aria-pressed="false" title="Match case">Aa</button>
+        <button type="button" id="btn-search-subagents" class="search-opt is-on" aria-pressed="true" title="Include subagent transcripts">Subagents</button>
+      </div>
+      <div id="chain-search-results" class="hidden"></div>
       <div id="sessions-list"></div>
     </section>
 

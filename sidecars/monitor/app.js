@@ -765,6 +765,8 @@
     return Number(s.handoffNum || 0) > 0 ? `Handoff #${s.handoffNum}` : 'Original';
   }
 
+  const subagentsOpen = new Set();
+
   function renderSessions(snap) {
     const sessions = snap.sessions || [];
     const curId = snap.active?.conversationId || selectedConvId;
@@ -803,30 +805,50 @@
             const showFrom = Boolean(src && hasBranch);
             const isLast = idx === chain.length - 1;
             const nodeCls = isHost ? 'is-current' : s.archived ? 'is-archived' : '';
+            const subs = Array.isArray(s.subagents) ? s.subagents : [];
+            const subsExpanded = subagentsOpen.has(s.conversationId);
+            const subsPill = subs.length
+              ? `<button type="button" class="sub-toggle ${subsExpanded ? 'is-open' : ''}" data-toggle-subs="${esc(s.conversationId)}" aria-expanded="${subsExpanded ? 'true' : 'false'}">${subs.length} ${subs.length === 1 ? 'subagent' : 'subagents'}</button>`
+              : '';
+            const subsHtml =
+              subs.length && subsExpanded
+                ? `<div class="sub-list">${subs
+                    .map(
+                      (sa) => `<button type="button" class="sub-row" data-jump-conv="${esc(sa.conversationId)}" title="Open subagent conversation">
+                        <span class="sub-role">${esc(sa.role)}</span>
+                        <span class="sub-id num">${esc(sa.shortId)}</span>
+                      </button>`,
+                    )
+                    .join('')}</div>`
+                : '';
             return `<div class="chain-item ${isLast ? 'is-last' : ''}">
               <div class="chain-rail" aria-hidden="true">
                 <span class="chain-node ${nodeCls}"></span>
                 ${!isLast ? '<span class="chain-line"></span>' : ''}
               </div>
-              <div class="flat-row interactive chain-card ${isSel ? 'is-selected' : ''} ${s.archived ? 'is-archived' : ''}" data-select-conv="${esc(s.conversationId)}">
-                <div class="flat-main">
-                  <div class="flat-title">
-                    ${s.runState === 'running' ? SPINNER : ''}
-                    <span class="t">${esc(hopLabelOf(s))}</span>
-                    ${isHost ? '<span class="tag-here">This tab</span>' : ''}
-                    ${s.archived ? '<span class="tag-arch">Archived</span>' : ''}
+              <div class="chain-col">
+                <div class="flat-row interactive chain-card ${isSel ? 'is-selected' : ''} ${s.archived ? 'is-archived' : ''}" data-open-conv="${esc(s.conversationId)}" title="${isHost ? 'Current tab' : 'Click to switch to this chat'}">
+                  <div class="flat-main">
+                    <div class="flat-title">
+                      ${s.runState === 'running' ? SPINNER : ''}
+                      <span class="t">${esc(hopLabelOf(s))}</span>
+                      ${isHost ? '<span class="tag-here">This tab</span>' : ''}
+                      ${s.archived ? '<span class="tag-arch">Archived</span>' : ''}
+                    </div>
+                    <div class="flat-sub num">
+                      <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
+                      <span>·</span>
+                      <span>${fmtAgo(s.updatedAt)}</span>
+                      ${showFrom ? `<span>·</span><span class="chain-from">from ${esc(hopLabelOf(src))}</span>` : ''}
+                      ${subsPill}
+                    </div>
                   </div>
-                  <div class="flat-sub num">
-                    <span>${fmtTokens(s.latestTokens)} / ${fmtTokens(s.window)}</span>
-                    <span>·</span>
-                    <span>${fmtAgo(s.updatedAt)}</span>
-                    ${showFrom ? `<span>·</span><span class="chain-from">from ${esc(hopLabelOf(src))}</span>` : ''}
+                  <div class="flat-right">
+                    <span class="sess-bar-wrap"><span class="sess-bar-fill ${esc(s.stage)}" style="width:${pct}%"></span></span>
+                    ${!isHost ? `<button type="button" class="link-btn link-muted" data-inspect-conv="${esc(s.conversationId)}" title="Inspect telemetry without leaving this tab">Inspect</button>` : ''}
                   </div>
                 </div>
-                <div class="flat-right">
-                  <span class="sess-bar-wrap"><span class="sess-bar-fill ${esc(s.stage)}" style="width:${pct}%"></span></span>
-                  ${!isHost ? `<button type="button" class="link-btn" data-jump-conv="${esc(s.conversationId)}">Open</button>` : ''}
-                </div>
+                ${subsHtml}
               </div>
             </div>`;
           })
@@ -839,16 +861,48 @@
       }
     `;
 
-    document.querySelectorAll('[data-select-conv]').forEach((row) => {
+    // Primary click: switch directly to that chat (or return to this tab if already here)
+    document.querySelectorAll('[data-open-conv]').forEach((row) => {
       row.addEventListener('click', (e) => {
-        if (e.target.closest('[data-jump-conv]')) return;
-        const cid = row.getAttribute('data-select-conv');
+        if (e.target.closest('[data-inspect-conv]') || e.target.closest('[data-toggle-subs]')) return;
+        const cid = row.getAttribute('data-open-conv');
+        if (!cid) return;
+        if (hostConvId && cid === hostConvId) {
+          if (selectedConvId !== hostConvId) {
+            selectedConvId = hostConvId;
+            lastEtag = '';
+            void pollStatus(true);
+          }
+          return;
+        }
+        if (sc?.ui?.toggleConversation) {
+          sc.ui.toggleConversation(cid);
+        }
+      });
+    });
+
+    // Secondary action: inspect hop telemetry/archives without switching chats
+    document.querySelectorAll('[data-inspect-conv]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cid = btn.getAttribute('data-inspect-conv');
         if (!cid) return;
         selectedConvId = cid;
         lastEtag = '';
         $('preview-wrap').classList.add('hidden');
         switchTab('monitor');
         void pollStatus(true);
+      });
+    });
+
+    document.querySelectorAll('[data-toggle-subs]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const cid = btn.getAttribute('data-toggle-subs');
+        if (!cid) return;
+        if (subagentsOpen.has(cid)) subagentsOpen.delete(cid);
+        else subagentsOpen.add(cid);
+        renderSessions(lastSnapshot);
       });
     });
 
@@ -859,6 +913,118 @@
         if (cid && sc?.ui?.toggleConversation) sc.ui.toggleConversation(cid);
       });
     });
+  }
+
+  let searchTimer = null;
+  let searchSeq = 0;
+  let searchCaseSensitive = false;
+  let searchIncludeSubagents = true;
+
+  function renderSearchResults(data) {
+    const box = $('chain-search-results');
+    const list = $('sessions-list');
+    if (!box || !list) return;
+    const q = ($('chain-search-input')?.value || '').trim();
+    if (!q) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      list.classList.remove('hidden');
+      return;
+    }
+    list.classList.add('hidden');
+    box.classList.remove('hidden');
+    if (q.length < 2) {
+      box.innerHTML = '<div class="search-meta">Type at least 2 characters to search across this chain…</div>';
+      return;
+    }
+    if (!data) {
+      box.innerHTML = '<div class="search-meta">Searching…</div>';
+      return;
+    }
+    if (!data.totalMatches) {
+      const scope = `${data.hopCount} ${data.hopCount === 1 ? 'hop' : 'hops'}${searchIncludeSubagents && data.subagentCount ? ` + ${data.subagentCount} subagents` : ''}`;
+      box.innerHTML = `<div class="search-meta">No matches for “${esc(data.query)}” across ${scope}.</div>`;
+      return;
+    }
+    const summary = `${data.totalMatches}${data.truncated ? '+' : ''} ${data.totalMatches === 1 ? 'match' : 'matches'} across ${data.groups.length} ${data.groups.length === 1 ? 'conversation' : 'conversations'}`;
+    box.innerHTML = `
+      <div class="search-meta num">${esc(summary)}</div>
+      <div class="search-groups">
+        ${data.groups
+          .map(
+            (g) => `<div class="search-group">
+              <button type="button" class="search-group-head" data-search-open="${esc(g.conversationId)}" title="Open this conversation">
+                <span class="sg-title">
+                  ${g.isSubagent ? '<span class="tag-arch">Subagent</span>' : ''}
+                  <span>${esc(g.hopLabel)}</span>
+                  ${g.isSubagent && g.parentHopLabel ? `<span class="sg-parent">in ${esc(g.parentHopLabel)}</span>` : ''}
+                </span>
+                <span class="sg-count num">${g.matches.length}</span>
+              </button>
+              <div class="search-hits">
+                ${g.matches
+                  .map(
+                    (m) => `<button type="button" class="search-hit" data-search-open="${esc(g.conversationId)}">
+                      <span class="hit-role">${m.role === 'user' ? 'You' : 'AI'}</span>
+                      <span class="hit-snip">${esc(m.before)}<mark>${esc(m.match)}</mark>${esc(m.after)}</span>
+                    </button>`,
+                  )
+                  .join('')}
+              </div>
+            </div>`,
+          )
+          .join('')}
+      </div>
+    `;
+    box.querySelectorAll('[data-search-open]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const cid = el.getAttribute('data-search-open');
+        if (cid && sc?.ui?.toggleConversation) sc.ui.toggleConversation(cid);
+      });
+    });
+  }
+
+  async function runChainSearch() {
+    const q = ($('chain-search-input')?.value || '').trim();
+    $('btn-search-clear')?.classList.toggle('hidden', !q);
+    if (!q || q.length < 2) {
+      renderSearchResults(null);
+      return;
+    }
+    const seq = ++searchSeq;
+    renderSearchResults(null);
+    try {
+      const params = new URLSearchParams({
+        q,
+        includeSubagents: searchIncludeSubagents ? '1' : '0',
+        caseSensitive: searchCaseSensitive ? '1' : '0',
+      });
+      const anchor = hostConvId || selectedConvId || lastSnapshot?.active?.conversationId || '';
+      if (anchor) params.set('conversationId', anchor);
+      const res = await sc.fetch(`/api/search?${params.toString()}`);
+      if (seq !== searchSeq) return;
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error || 'Search failed');
+      renderSearchResults(data);
+    } catch {
+      if (seq === searchSeq) {
+        $('chain-search-results').innerHTML = '<div class="search-meta">Search unavailable.</div>';
+      }
+    }
+  }
+
+  function scheduleChainSearch() {
+    const q = ($('chain-search-input')?.value || '').trim();
+    $('btn-search-clear')?.classList.toggle('hidden', !q);
+    clearTimeout(searchTimer);
+    if (!q) {
+      searchSeq += 1;
+      renderSearchResults(null);
+      return;
+    }
+    searchTimer = setTimeout(() => {
+      void runChainSearch();
+    }, 180);
   }
 
   let lastRedirectTarget = '';
@@ -996,8 +1162,15 @@
     });
   }
 
-  function switchTab(name) {
+  function switchTab(name, { persist = true } = {}) {
     activeTab = name;
+    if (persist) {
+      try {
+        localStorage.setItem('ch.activeTab', name);
+      } catch {
+        // ignore
+      }
+    }
     document.querySelectorAll('.tab').forEach((t) => {
       const on = t.getAttribute('data-tab') === name;
       t.classList.toggle('active', on);
@@ -1116,9 +1289,61 @@
     ro.observe($('monitor-root'));
   }
 
+  $('chain-search-input')?.addEventListener('input', scheduleChainSearch);
+  $('btn-search-clear')?.addEventListener('click', () => {
+    const inp = $('chain-search-input');
+    if (inp) {
+      inp.value = '';
+      inp.focus();
+    }
+    scheduleChainSearch();
+  });
+  $('btn-search-case')?.addEventListener('click', () => {
+    searchCaseSensitive = !searchCaseSensitive;
+    const btn = $('btn-search-case');
+    btn.classList.toggle('is-on', searchCaseSensitive);
+    btn.setAttribute('aria-pressed', String(searchCaseSensitive));
+    if (($('chain-search-input')?.value || '').trim().length >= 2) void runChainSearch();
+  });
+  $('btn-search-subagents')?.addEventListener('click', () => {
+    searchIncludeSubagents = !searchIncludeSubagents;
+    const btn = $('btn-search-subagents');
+    btn.classList.toggle('is-on', searchIncludeSubagents);
+    btn.setAttribute('aria-pressed', String(searchIncludeSubagents));
+    if (($('chain-search-input')?.value || '').trim().length >= 2) void runChainSearch();
+  });
+
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+      e.preventDefault();
+      switchTab('sessions');
+      const inp = $('chain-search-input');
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
+    } else if (e.key === 'Escape' && document.activeElement === $('chain-search-input')) {
+      const inp = $('chain-search-input');
+      if (inp && inp.value) {
+        inp.value = '';
+        scheduleChainSearch();
+      } else {
+        inp?.blur();
+      }
+    }
+  });
+
   const params = new URLSearchParams(location.search);
-  const initialTab = params.get('tab');
-  if (initialTab && document.getElementById(`tab-${initialTab}`)) switchTab(initialTab);
+  let savedTab = '';
+  try {
+    savedTab = localStorage.getItem('ch.activeTab') || '';
+  } catch {
+    savedTab = '';
+  }
+  const initialTab = params.get('tab') || savedTab;
+  if (initialTab && document.getElementById(`tab-${initialTab}`)) {
+    switchTab(initialTab, { persist: false });
+  }
 
   void pollStatus(true);
   if (params.get('static') !== '1') {

@@ -1587,6 +1587,7 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
     else if (compactions > 0 && cur < Math.max(Math.floor(soft / 2), 120_000)) stage = 'compacted';
 
     const chainMeta = readChainMeta(tp, brainDir);
+    const hopSubagents = isSub ? [] : findHopSubagents(tp);
 
     base = {
       conversationId: convId,
@@ -1596,6 +1597,7 @@ function summarizeConversationCached(convId, brainDir, cfg, includeArtifacts = f
       rootConversationId: chainMeta.rootConversationId,
       sourceConversationId: chainMeta.sourceConversationId,
       handoffNum: chainMeta.handoffNum,
+      subagents: hopSubagents,
       model,
       latestTokens: cur,
       latestInput: inp,
@@ -1856,6 +1858,177 @@ export function buildFreshChainSeed(convId, { cwd = '' } = {}) {
 
   writeFileSync(chainSeedFile, seedTxt, 'utf-8');
   return { hasModelHandoff: Boolean(modelHandoff), chars: seedTxt.length, seed: seedTxt, reused: false };
+}
+
+export function findHopSubagents(transcriptPath) {
+  const out = [];
+  const seen = new Set();
+  if (!transcriptPath || !existsSync(transcriptPath)) return out;
+  let pending = [];
+  try {
+    for (const line of readFileSync(transcriptPath, 'utf-8').split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let d;
+      try {
+        d = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (d.type === 'PLANNER_RESPONSE') {
+        pending = [];
+        for (const tc of d.tool_calls || []) {
+          if (tc.name === 'invoke_subagent') {
+            const args = tc.args || {};
+            pending.push({
+              role: String(decodeArg(args.Role) || '').trim(),
+              type: String(decodeArg(args.TypeName) || '').trim(),
+            });
+          } else {
+            pending.push(null);
+          }
+        }
+      } else if (d.type === 'GENERIC' && pending.length) {
+        const info = pending.shift();
+        if (info) {
+          const m = SUBAGENT_ID_RE.exec(String(d.content || ''));
+          if (m && m[1] && !seen.has(m[1])) {
+            seen.add(m[1]);
+            out.push({
+              conversationId: m[1],
+              shortId: m[1].slice(0, 8),
+              role: info.role || info.type || 'Subagent',
+              type: info.type || 'subagent',
+            });
+          }
+        }
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return out;
+}
+
+export function searchChainTranscripts(hops, { query = '', includeSubagents = true, caseSensitive = false, maxResults = 60 } = {}) {
+  const q = String(query || '').trim();
+  const empty = { query: q, totalMatches: 0, truncated: false, hopCount: hops.length, subagentCount: 0, groups: [] };
+  if (!q || q.length < 2) return empty;
+
+  const brainRoot = join(resolveAppDataDir(), 'brain');
+  const needle = caseSensitive ? q : q.toLowerCase();
+  const targets = [];
+  const seenIds = new Set();
+  let subagentCount = 0;
+
+  for (const h of hops) {
+    if (!h?.conversationId || seenIds.has(h.conversationId)) continue;
+    seenIds.add(h.conversationId);
+    const label = Number(h.handoffNum || 0) > 0 ? `Handoff #${h.handoffNum}` : 'Original';
+    targets.push({
+      conversationId: h.conversationId,
+      hopLabel: label,
+      isSubagent: false,
+      parentHopLabel: '',
+      roleTitle: h.title || label,
+    });
+    if (includeSubagents) {
+      const tp = join(brainRoot, h.conversationId, '.system_generated', 'logs', 'transcript.jsonl');
+      for (const sa of findHopSubagents(tp)) {
+        if (seenIds.has(sa.conversationId)) continue;
+        seenIds.add(sa.conversationId);
+        subagentCount += 1;
+        targets.push({
+          conversationId: sa.conversationId,
+          hopLabel: sa.role,
+          isSubagent: true,
+          parentHopLabel: label,
+          roleTitle: sa.role,
+        });
+      }
+    }
+  }
+
+  const groups = [];
+  let totalMatches = 0;
+  let truncated = false;
+
+  for (const tgt of targets) {
+    if (totalMatches >= maxResults) {
+      truncated = true;
+      break;
+    }
+    const logDir = join(brainRoot, tgt.conversationId, '.system_generated', 'logs');
+    const fullTp = join(logDir, 'transcript_full.jsonl');
+    const compactTp = join(logDir, 'transcript.jsonl');
+    const tp = existsSync(fullTp) ? fullTp : compactTp;
+    if (!existsSync(tp)) continue;
+
+    const matches = [];
+    let skippedFirstSeed = false;
+    try {
+      for (const line of readFileSync(tp, 'utf-8').split(/\r?\n/)) {
+        if (totalMatches >= maxResults) {
+          truncated = true;
+          break;
+        }
+        if (!line.trim()) continue;
+        let d;
+        try {
+          d = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        let role = '';
+        let text = '';
+        if (d.type === 'USER_INPUT' && d.source === 'USER_EXPLICIT') {
+          role = 'user';
+          text = extractUserText(String(d.content || ''));
+          // Skip duplicated handoff wrapper payload on hop entry so results point to original messages
+          if (!skippedFirstSeed && text.includes('<!-- handoff-lineage:')) {
+            skippedFirstSeed = true;
+            continue;
+          }
+        } else if (d.type === 'PLANNER_RESPONSE') {
+          role = 'assistant';
+          text = String(d.content || '').trim();
+        } else {
+          continue;
+        }
+        if (!text) continue;
+
+        const hay = caseSensitive ? text : text.toLowerCase();
+        let pos = 0;
+        let perMsg = 0;
+        while (perMsg < 3 && totalMatches < maxResults) {
+          const idx = hay.indexOf(needle, pos);
+          if (idx === -1) break;
+          const start = Math.max(0, idx - 54);
+          const end = Math.min(text.length, idx + q.length + 78);
+          const clean = (s) => s.replace(/\s+/g, ' ');
+          const before = (start > 0 ? '…' : '') + clean(text.slice(start, idx));
+          const match = clean(text.slice(idx, idx + q.length));
+          const after = clean(text.slice(idx + q.length, end)) + (end < text.length ? '…' : '');
+          matches.push({ role, step: Number(d.step_index ?? 0), before, match, after });
+          totalMatches += 1;
+          perMsg += 1;
+          pos = idx + q.length;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    if (matches.length) {
+      groups.push({
+        conversationId: tgt.conversationId,
+        hopLabel: tgt.hopLabel,
+        isSubagent: tgt.isSubagent,
+        parentHopLabel: tgt.parentHopLabel,
+        matches,
+      });
+    }
+  }
+
+  return { query: q, totalMatches, truncated, hopCount: hops.length, subagentCount, groups };
 }
 
 export function readStdinUtf8() {
