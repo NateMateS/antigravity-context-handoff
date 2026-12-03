@@ -692,9 +692,14 @@ button { cursor: pointer; }
 /* ------------------------------------------------------------------ */
 /* Shared Zone Headers                                                */
 /* ------------------------------------------------------------------ */
-.workflow,
-.activity {
+.workflow {
   margin-top: 16px;
+}
+
+.activity {
+  margin-top: 26px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
 }
 
 .zone-head {
@@ -706,12 +711,24 @@ button { cursor: pointer; }
   margin-bottom: 8px;
 }
 
+.activity .zone-head {
+  margin-bottom: 6px;
+}
+
 .zone-title {
   margin: 0;
   font-size: 12.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--fg);
+}
+
+.activity .zone-title {
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.055em;
+  color: var(--fg-faint);
 }
 
 .zone-meta {
@@ -947,22 +964,17 @@ button { cursor: pointer; }
 }
 
 .tl-card {
-  border-radius: 11px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  padding: 4px 14px;
+  padding: 0;
 }
 
 .tl-row {
   position: relative;
   display: grid;
-  grid-template-columns: 14px 1fr auto;
+  grid-template-columns: 12px 1fr auto;
   align-items: center;
-  gap: 10px;
-  padding: 7.5px 0;
-  border-top: 1px solid var(--line);
+  gap: 9px;
+  padding: 5px 0;
 }
-.tl-row:first-child { border-top: 0; }
 
 .tl-rail {
   display: inline-flex;
@@ -971,10 +983,11 @@ button { cursor: pointer; }
 }
 
 .tl-dot {
-  width: 6.5px;
-  height: 6.5px;
+  width: 5.5px;
+  height: 5.5px;
   border-radius: 50%;
   background: var(--fg-faint);
+  opacity: 0.85;
 }
 .tl-dot.soft { background: var(--warn); }
 .tl-dot.firm { background: var(--danger); }
@@ -984,24 +997,24 @@ button { cursor: pointer; }
 .tl-body {
   display: flex;
   align-items: baseline;
-  gap: 8px;
+  gap: 7px;
   flex-wrap: wrap;
   min-width: 0;
 }
 
 .tl-lbl {
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--fg);
-}
-
-.tl-detail {
   font-size: 11.5px;
+  font-weight: 500;
   color: var(--fg-muted);
 }
 
+.tl-detail {
+  font-size: 11px;
+  color: var(--fg-faint);
+}
+
 .tl-time {
-  font-size: 11.5px;
+  font-size: 11px;
   color: var(--fg-faint);
   white-space: nowrap;
 }
