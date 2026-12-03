@@ -476,21 +476,38 @@
     const listEvs = allEvs.slice(0, 12);
     const latestEv = listEvs.length ? describeEvent(listEvs[0]) : null;
 
-    const handoffBadge = hasDraft
+    const wfActive = pendingWorkflow && pendingWorkflow.convId === act.conversationId ? pendingWorkflow.kind : '';
+    const handoffWorking = wfActive === 'handoff' || Boolean(act.pendingChain);
+    const compactWorking = wfActive === 'compact';
+    const quickWorking = wfActive === 'quick';
+
+    const handoffBadge = handoffWorking
+      ? '<span class="wf-tag is-accent">Working…</span>'
+      : hasDraft
       ? '<span class="wf-tag is-ok">Draft ready</span>'
       : urgent && !isRunning
       ? '<span class="wf-tag is-accent">Recommended</span>'
       : '';
 
-    const handoffDesc = isRunning
+    const handoffDesc = handoffWorking
+      ? busyAction || act.pendingChain
+        ? 'Starting a fresh chained chat and switching over…'
+        : 'Writing 8-section summary and preparing the fresh chained chat…'
+      : isRunning
       ? 'Agent is currently working — wait for the turn to finish, or use Quick transfer below.'
       : hasDraft
       ? 'Launch a fresh chained chat immediately using your ready 8-section summary + full record.'
       : 'Write an 8-section summary of decisions & next steps, start a fresh chained chat, and switch over.';
 
     const compactTitle = 'Prepare for /compact';
-    const compactBadge = hasDraft ? '<span class="wf-tag is-ok">Ready</span>' : '';
-    const compactDesc = hasDraft
+    const compactBadge = compactWorking
+      ? '<span class="wf-tag is-accent">Staging…</span>'
+      : hasDraft
+      ? '<span class="wf-tag is-ok">Ready</span>'
+      : '';
+    const compactDesc = compactWorking
+      ? 'Writing 8-section summary — once ready, type /compact in chat.'
+      : hasDraft
       ? '8-section summary is staged — type /compact in chat to compact here, or click to refresh.'
       : autoResumeOn
       ? 'Stage an 8-section summary before you type /compact in chat (auto-resumes after compaction).'
@@ -591,8 +608,8 @@
             ? '<div class="subagent-note">Subagent session — handoff controls are disabled here.</div>'
             : `
           <div class="action-list">
-            <button type="button" class="action-row ${urgent && !isRunning ? 'is-recommended' : ''} ${hasDraft ? 'is-staged' : ''}" id="btn-handoff" ${hasDraft ? (disabled ? 'disabled' : '') : (msgDisabled ? 'disabled' : '')}>
-              <div class="wf-icon ${hasDraft ? 'is-ok' : ''}">${hasDraft ? ICONS.check : ICONS.newChat}</div>
+            <button type="button" class="action-row ${urgent && !isRunning && !handoffWorking ? 'is-recommended' : ''} ${hasDraft && !handoffWorking ? 'is-staged' : ''}" id="btn-handoff" ${hasDraft && !handoffWorking ? (disabled ? 'disabled' : '') : (msgDisabled || handoffWorking ? 'disabled' : '')}>
+              <div class="wf-icon ${hasDraft && !handoffWorking ? 'is-ok' : ''}">${handoffWorking ? SPINNER : hasDraft ? ICONS.check : ICONS.newChat}</div>
               <div class="wf-copy">
                 <div class="wf-row">
                   <span class="wf-name">Hand off to new chat</span>
@@ -603,8 +620,8 @@
               <span class="wf-end">${ICONS.chevron}</span>
             </button>
 
-            <button type="button" class="action-row ${hasDraft ? 'is-staged' : ''}" id="btn-compact" ${msgDisabled ? 'disabled' : ''}>
-              <div class="wf-icon ${hasDraft ? 'is-ok' : ''}">${hasDraft ? ICONS.check : ICONS.compact}</div>
+            <button type="button" class="action-row ${hasDraft && !compactWorking ? 'is-staged' : ''}" id="btn-compact" ${msgDisabled || compactWorking ? 'disabled' : ''}>
+              <div class="wf-icon ${hasDraft && !compactWorking ? 'is-ok' : ''}">${compactWorking ? SPINNER : hasDraft ? ICONS.check : ICONS.compact}</div>
               <div class="wf-copy">
                 <div class="wf-row">
                   <span class="wf-name">${compactTitle}</span>
@@ -618,9 +635,9 @@
 
           <div class="quick-box ${elevateQuick ? 'is-elevated' : ''}">
             <div class="quick-bar">
-              <button type="button" class="quick-trigger" id="btn-quick-transfer" ${disabled ? 'disabled' : ''}>
-                <span class="quick-title">Quick transfer <span class="quick-sub-lbl">(no AI summary)</span></span>
-                <span class="quick-meta" id="quick-meta-text">Instant jump · ${esc(quickSummary)}</span>
+              <button type="button" class="quick-trigger" id="btn-quick-transfer" ${disabled || quickWorking ? 'disabled' : ''}>
+                <span class="quick-title">${quickWorking ? 'Starting fresh chat…' : 'Quick transfer <span class="quick-sub-lbl">(no AI summary)</span>'}</span>
+                <span class="quick-meta" id="quick-meta-text">${quickWorking ? 'Building transfer payload and switching over…' : `Instant jump · ${esc(quickSummary)}`}</span>
               </button>
               <button type="button" class="quick-cust-btn ${quickCustomizeOpen ? 'is-open' : ''}" id="btn-quick-customize" aria-expanded="${quickCustomizeOpen ? 'true' : 'false'}">Customize</button>
             </div>
@@ -1187,6 +1204,47 @@
 
   let lastRedirectTarget = '';
   let lastPendingChainTs = 0;
+  let pendingWorkflow = null; // { kind, convId, startedAt, sawRunning, initialDraftUpdatedAt, initialCompactions }
+
+  function startWorkflow(kind, act) {
+    const draftUpdatedAt = (act.handoffFiles || []).find((f) => f.name === 'handoff-latest.md')?.updatedAt || '';
+    pendingWorkflow = {
+      kind,
+      convId: act.conversationId,
+      startedAt: Date.now(),
+      sawRunning: act.runState === 'running' || act.runState === 'cancelling',
+      initialDraftUpdatedAt: draftUpdatedAt,
+      initialCompactions: Number(act.compactions || 0),
+    };
+  }
+
+  function reconcileWorkflow(act) {
+    if (!pendingWorkflow) return;
+    if (!act || act.conversationId !== pendingWorkflow.convId) {
+      pendingWorkflow = null;
+      return;
+    }
+    const runningNow = act.runState === 'running' || act.runState === 'cancelling';
+    if (runningNow) pendingWorkflow.sawRunning = true;
+    const draftUpdatedAt = (act.handoffFiles || []).find((f) => f.name === 'handoff-latest.md')?.updatedAt || '';
+    const expired = Date.now() - pendingWorkflow.startedAt > 180_000;
+    const compacted = Number(act.compactions || 0) > pendingWorkflow.initialCompactions;
+    const draftLanded =
+      pendingWorkflow.kind === 'compact' &&
+      Boolean(act.hasLatestHandoff) &&
+      Boolean(draftUpdatedAt) &&
+      draftUpdatedAt !== pendingWorkflow.initialDraftUpdatedAt;
+    const turnEnded =
+      pendingWorkflow.kind !== 'quick' &&
+      pendingWorkflow.sawRunning &&
+      !runningNow &&
+      !busyAction &&
+      !act.pendingChain;
+    const quickEnded = pendingWorkflow.kind === 'quick' && !busyAction;
+    if (expired || compacted || draftLanded || turnEnded || quickEnded) {
+      pendingWorkflow = null;
+    }
+  }
 
   async function executeSidecarTransfer(act, include = {}) {
     if (!sc?.agent || busyAction) return;
@@ -1269,12 +1327,14 @@
       showToast('err', `Could not start new chat: ${err.message || err}`);
     } finally {
       busyAction = false;
+      pendingWorkflow = null;
       renderMonitor(lastSnapshot);
     }
   }
 
   function renderAll(snap) {
     lastSnapshot = snap;
+    reconcileWorkflow(snap.active);
     const viewingOther = Boolean(hostConvId && snap.active && snap.active.conversationId !== hostConvId);
     $('other-banner').classList.toggle('hidden', !viewingOther);
     if (viewingOther) {
@@ -1290,7 +1350,7 @@
       sc?.ui?.toggleConversation
     ) {
       lastRedirectTarget = redir.targetId;
-      showToast('ok', `Handed off — switching to fresh chat (${redir.targetId.slice(0, 8)}).`);
+      pendingWorkflow = null;
       sc.ui.toggleConversation(redir.targetId);
     }
     // Auto-pickup Mode A exit-4 fallback (sandbox proxy blocked terminal HTTP)
@@ -1302,7 +1362,7 @@
       pending.createdAt !== lastPendingChainTs
     ) {
       lastPendingChainTs = pending.createdAt;
-      showToast('info', 'Completing handoff via sidecar…');
+      startWorkflow('handoff', snap.active);
       void executeSidecarTransfer(snap.active, { summary: true });
     }
     renderMonitor(snap);
@@ -1317,6 +1377,7 @@
   function bindActionButtons(act) {
     $('btn-handoff')?.addEventListener('click', async () => {
       if (!sc?.agent) return;
+      startWorkflow('handoff', act);
       if (act.hasLatestHandoff) {
         await executeSidecarTransfer(act, { summary: true });
         return;
@@ -1328,8 +1389,8 @@
           'Please run the `handoff` skill (Mode A) to write a validated 8-section handoff and transfer directly into a fresh chained conversation.',
           act.conversationId,
         );
-        showToast('ok', 'Handing off to a fresh chat…');
       } catch (err) {
+        pendingWorkflow = null;
         showToast('err', `Could not send message: ${err.message || err}`);
       } finally {
         busyAction = false;
@@ -1339,6 +1400,7 @@
 
     $('btn-compact')?.addEventListener('click', async () => {
       if (!sc?.agent) return;
+      startWorkflow('compact', act);
       busyAction = true;
       renderMonitor(lastSnapshot);
       try {
@@ -1346,13 +1408,8 @@
           'Please run the `handoff` skill with `--for-compact` to stage a validated 8-section handoff draft before I run `/compact`.',
           act.conversationId,
         );
-        showToast(
-          'ok',
-          act.hasLatestHandoff
-            ? 'Refreshing 8-section summary — run /compact in chat once ready.'
-            : 'Staging 8-section summary — run /compact in chat once ready.',
-        );
       } catch (err) {
+        pendingWorkflow = null;
         showToast('err', `Could not send message: ${err.message || err}`);
       } finally {
         busyAction = false;
@@ -1361,6 +1418,7 @@
     });
 
     $('btn-quick-transfer')?.addEventListener('click', async () => {
+      startWorkflow('quick', act);
       await executeSidecarTransfer(act, { ...quickInclude, summary: false });
     });
 
